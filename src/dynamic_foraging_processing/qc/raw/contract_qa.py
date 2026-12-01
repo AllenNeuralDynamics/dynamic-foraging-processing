@@ -20,14 +20,8 @@ from contraqctor import contract
 
 __all__ = ["DISABLED_TESTS", "contract_qc_metrics", "results_to_metrics"]
 
-# (test name, group) pairs dropped from the results. The clock generator and
-# environment sensor firmware checks compare against device.yml files that
-# weren't updated on release, so they fail on correctly flashed boards; drop
-# them until harp-tech's unified firmware/interface releases land. See
-# https://github.com/AllenNeuralDynamics/dynamic-foraging-processing/issues/137
 DISABLED_TESTS = frozenset(
     {
-        ("test_fw_version_matches_reader", "HarpClockGenerator"),
         ("test_fw_version_matches_reader", "HarpEnvironmentSensor"),
     }
 )
