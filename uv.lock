@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -70,8 +70,8 @@ wheels = [
 
 [[package]]
 name = "aind-contraqctor-to-schema-export"
-version = "0.1.0"
-source = { git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.0#cb1b4899d5ac8210236341d5b10c9eb67541b1fb" }
+version = "0.1.1"
+source = { git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.1#2e329967e1f997cc5ac9ca489afcd996f3e49f51" }
 dependencies = [
     { name = "aind-data-schema" },
     { name = "aind-data-schema-models" },
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "aind-data-schema"
-version = "2.9.0"
+version = "2.9.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aind-data-schema-models" },
@@ -90,9 +90,9 @@ dependencies = [
     { name = "pydantic-extra-types" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c0/74/c902e88c16a482f4d8af7f4dac7b8087c8c9318c7371a45c6c9630c78e77/aind_data_schema-2.9.0.tar.gz", hash = "sha256:fc5f9465b4fd01015a09b7ec64d9b8e40a74172a7ed7c8913652021870f88dfa", size = 1431312, upload-time = "2026-08-01T02:54:10.51Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9b/ae/c64e12b8dd41b353841adcb45d30485331173537bb61818866a90655f856/aind_data_schema-2.9.2.tar.gz", hash = "sha256:13c64d9ed7be8348191faa77612556ba956b885a9edfccff1c29bd12043f466b", size = 1501985, upload-time = "2026-10-16T18:10:13.722Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/a2/bff3032e03a23623f002e7b9054098b1612705c7809ba922f936aef88c77/aind_data_schema-2.9.0-py3-none-any.whl", hash = "sha256:334fba1e25be1525aaf5ee119ff36a361aa1ac40cde1b66ebd972daf698f56d4", size = 104599, upload-time = "2026-08-01T02:54:09.026Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/01/65b3220169bf2832d29e3ca34c72ab1b6b919eb25bd46a3a84687d3a33b1/aind_data_schema-2.9.2-py3-none-any.whl", hash = "sha256:d708dd1f226a99e311d2a09bf56f386a009ee5171e943aff9801331312998e68", size = 104920, upload-time = "2026-10-16T18:10:12.589Z" },
 ]
 
 [[package]]
@@ -376,7 +376,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -899,8 +899,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aind-behavior-dynamic-foraging", extras = ["data"], git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?rev=b90e613125ca93751f28818c5fdc75a43b74924a" },
-    { name = "aind-contraqctor-to-schema-export", marker = "extra == 'qc'", git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.0" },
-    { name = "aind-data-schema", marker = "extra == 'qc'", specifier = ">=2.4.1" },
+    { name = "aind-contraqctor-to-schema-export", marker = "extra == 'qc'", git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.1" },
+    { name = "aind-data-schema", marker = "extra == 'qc'", specifier = ">=2.9.2" },
     { name = "aind-nwb-utils", marker = "extra == 'nwb'" },
     { name = "dynamic-foraging-processing", extras = ["qc", "nwb"], marker = "extra == 'full'" },
     { name = "hdmf-zarr", marker = "extra == 'nwb'" },
@@ -1948,7 +1948,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
