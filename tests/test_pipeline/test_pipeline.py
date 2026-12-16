@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
+import pytest
 from aind_data_schema.core.processing import Processing, ProcessName
 
 from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import LickSource
@@ -102,8 +103,8 @@ def test_build_trials_delegates_to_builder():
     pipeline._trial_table_builder.build.assert_called_once_with()
 
 
-def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_path):
-    """The reference pairs ``acquisition_start_time`` with the first ``Counter`` tick."""
+def _reference_time_pipeline(tmp_path, counter_index) -> Pipeline:
+    """Pipeline over a temp ``acquisition.json`` and a mocked ``Counter`` stream."""
     (tmp_path / "acquisition.json").write_text(
         '{"acquisition_start_time": "2026-12-10T13:29:49.597508-08:00"}'
     )
@@ -112,8 +113,14 @@ def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_p
     pipeline.loader.dataset = MagicMock()
     counter = pipeline.loader.dataset.at.return_value.at.return_value.at.return_value
     counter.load.return_value.data = pd.DataFrame(
-        {"Counter": [0, 1]}, index=pd.Index([572490.649728, 572490.651728])
+        {"Counter": range(len(counter_index))}, index=pd.Index(counter_index, dtype=float)
     )
+    return pipeline
+
+
+def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_path):
+    """The reference pairs ``acquisition_start_time`` with the earliest ``Counter`` tick."""
+    pipeline = _reference_time_pipeline(tmp_path, [572490.651728, 572490.649728])
 
     reference = pipeline.build_timestamps_reference_time()
 
@@ -122,6 +129,14 @@ def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_p
     pipeline.loader.dataset.at.return_value.at.return_value.at.assert_called_once_with("Counter")
     start = datetime.fromisoformat("2026-12-10T13:29:49.597508-08:00")
     assert reference == start - timedelta(seconds=572490.649728)
+
+
+def test_build_timestamps_reference_time_rejects_empty_counter(tmp_path):
+    """An empty clock generator ``Counter`` stream raises ``ValueError``."""
+    pipeline = _reference_time_pipeline(tmp_path, [])
+
+    with pytest.raises(ValueError, match="Counter stream is empty"):
+        pipeline.build_timestamps_reference_time()
 
 
 def test_build_nwb_uses_provided_components(monkeypatch):
