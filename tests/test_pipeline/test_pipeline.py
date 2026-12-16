@@ -1,6 +1,6 @@
 """Tests for ``dynamic_foraging_processing.pipeline._pipeline``."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -102,11 +102,37 @@ def test_build_trials_delegates_to_builder():
     pipeline._trial_table_builder.build.assert_called_once_with()
 
 
-def test_build_nwb_uses_provided_components(monkeypatch):
-    """Provided acquisition/trials are added onto the base NWB file."""
-    nwb_file = MagicMock()
-    monkeypatch.setattr(_pipeline, "create_base_nwb_file", lambda path: nwb_file)
+def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_path):
+    """The reference pairs ``acquisition_start_time`` with the first ``Counter`` tick."""
+    (tmp_path / "acquisition.json").write_text(
+        '{"acquisition_start_time": "2026-12-10T13:29:49.597508-08:00"}'
+    )
     pipeline = _make_pipeline()
+    pipeline.loader.path = str(tmp_path)
+    pipeline.loader.dataset = MagicMock()
+    counter = pipeline.loader.dataset.at.return_value.at.return_value.at.return_value
+    counter.load.return_value.data = pd.DataFrame(
+        {"Counter": [0, 1]}, index=pd.Index([572490.649728, 572490.651728])
+    )
+
+    reference = pipeline.build_timestamps_reference_time()
+
+    pipeline.loader.dataset.at.assert_called_once_with("Behavior")
+    pipeline.loader.dataset.at.return_value.at.assert_called_once_with("HarpClockGenerator")
+    pipeline.loader.dataset.at.return_value.at.return_value.at.assert_called_once_with("Counter")
+    start = datetime.fromisoformat("2026-12-10T13:29:49.597508-08:00")
+    assert reference == start - timedelta(seconds=572490.649728)
+
+
+def test_build_nwb_uses_provided_components(monkeypatch):
+    """Provided acquisition/trials are added onto the base NWB file, which is
+    created with the session's ``timestamps_reference_time``."""
+    nwb_file = MagicMock()
+    reference = datetime(2026, 12, 4, 6, 28, 18, tzinfo=timezone.utc)
+    create_base = MagicMock(return_value=nwb_file)
+    monkeypatch.setattr(_pipeline, "create_base_nwb_file", create_base)
+    pipeline = _make_pipeline()
+    pipeline.build_timestamps_reference_time = MagicMock(return_value=reference)
 
     acquisition = [
         AcquisitionSeries(
@@ -127,6 +153,7 @@ def test_build_nwb_uses_provided_components(monkeypatch):
     result = pipeline.build_nwb(acquisition, trials)
 
     assert result is nwb_file
+    create_base.assert_called_once_with(pipeline.loader.path, timestamps_reference_time=reference)
     # One series + one table added to acquisition; trials rows populated.
     assert nwb_file.add_acquisition.call_count == 2
     assert nwb_file.add_trial.call_count == len(trials)
@@ -138,8 +165,9 @@ def test_build_nwb_uses_provided_components(monkeypatch):
 def test_build_nwb_builds_missing_components(monkeypatch):
     """When omitted, acquisition and trials are built from the builders."""
     nwb_file = MagicMock()
-    monkeypatch.setattr(_pipeline, "create_base_nwb_file", lambda path: nwb_file)
+    monkeypatch.setattr(_pipeline, "create_base_nwb_file", MagicMock(return_value=nwb_file))
     pipeline = _make_pipeline()
+    pipeline.build_timestamps_reference_time = MagicMock()
     pipeline.build_acquisition = MagicMock(return_value=[])
     pipeline.build_trials = MagicMock(return_value=_trials_frame())
 
