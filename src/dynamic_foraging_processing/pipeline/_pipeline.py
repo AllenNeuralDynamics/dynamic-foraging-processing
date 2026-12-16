@@ -15,8 +15,14 @@ The individual builders produce NWB-ready pydantic models
 module translates those into ``pynwb`` objects on top of the base file created
 by :func:`aind_nwb_utils.utils.create_base_nwb_file`, then writes the result
 with the Zarr backend.
+
+All timestamps in the NWB file are raw Harp seconds. The file's
+``timestamps_reference_time`` is the wall-clock time at which the session's Harp
+clock read 0, so a timestamp ``ts`` maps to wall-clock time as
+``timestamps_reference_time + timedelta(seconds=ts)``.
 """
 
+import json
 import os
 import typing as t
 from datetime import datetime, timezone
@@ -56,6 +62,7 @@ from dynamic_foraging_processing.utils.rewards import (
     MANUAL_GO_CUE_ALIGNED,
     ManualWaterTimes,
 )
+from dynamic_foraging_processing.utils.timestamps import get_timestamps_reference_time
 
 #: Default lick-port sources on the standard behavior board.
 _DEFAULT_LEFT_LICK = LickSource("HarpBehavior", "DigitalInputState", "DIPort0")
@@ -191,6 +198,28 @@ class Pipeline:
         """
         return self._trial_table_builder.build()
 
+    def build_timestamps_reference_time(self) -> datetime:
+        """Build the NWB ``timestamps_reference_time``: the wall-clock time of Harp time 0.
+
+        Pairs ``acquisition_start_time`` from the loader's ``acquisition.json``
+        with the first timestamp of the Harp clock generator's ``Counter``
+        register (``Behavior/HarpClockGenerator``).
+
+        Returns
+        -------
+        datetime.datetime
+            The timezone-aware wall-clock time at which the session's Harp clock
+            read 0.
+        """
+        acquisition = json.loads((Path(self.loader.path) / "acquisition.json").read_text())
+        acquisition_start_time = datetime.fromisoformat(acquisition["acquisition_start_time"])
+        counter = (
+            self.loader.dataset.at("Behavior").at("HarpClockGenerator").at("Counter").load().data
+        )
+        return get_timestamps_reference_time(
+            acquisition_start_time, counter.index.to_numpy(dtype=float)
+        )
+
     def build_nwb(
         self,
         acquisition: t.Optional[t.List[t.Union[AcquisitionSeries, AcquisitionTable]]] = None,
@@ -199,7 +228,9 @@ class Pipeline:
         """Assemble the NWB file: base metadata, acquisition entries, and trials.
 
         The base file (subject / session metadata) is created from the loader's
-        metadata directory via :func:`create_base_nwb_file`; the acquisition
+        metadata directory via :func:`create_base_nwb_file`, with its
+        ``timestamps_reference_time`` from :meth:`build_timestamps_reference_time`
+        so the file's raw Harp timestamps map to wall-clock time; the acquisition
         entries and trials table are then added onto it.
 
         Parameters
@@ -220,7 +251,10 @@ class Pipeline:
         if trials is None:
             trials = self.build_trials()
 
-        nwb_file = create_base_nwb_file(self.loader.path)
+        nwb_file = create_base_nwb_file(
+            self.loader.path,
+            timestamps_reference_time=self.build_timestamps_reference_time(),
+        )
         for entry in acquisition:
             if isinstance(entry, AcquisitionSeries):
                 self._add_acquisition_series(nwb_file, entry)
