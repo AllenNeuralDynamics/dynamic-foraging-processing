@@ -210,15 +210,20 @@ class Pipeline:
         datetime.datetime
             The timezone-aware wall-clock time at which the session's Harp clock
             read 0.
+
+        Raises
+        ------
+        ValueError
+            If the clock generator's ``Counter`` stream is empty.
         """
         acquisition = json.loads((Path(self.loader.path) / "acquisition.json").read_text())
         acquisition_start_time = datetime.fromisoformat(acquisition["acquisition_start_time"])
         counter = (
             self.loader.dataset.at("Behavior").at("HarpClockGenerator").at("Counter").load().data
         )
-        return get_timestamps_reference_time(
-            acquisition_start_time, counter.index.to_numpy(dtype=float)
-        )
+        if counter.empty:
+            raise ValueError("HarpClockGenerator Counter stream is empty")
+        return get_timestamps_reference_time(acquisition_start_time, float(counter.index.min()))
 
     def build_nwb(
         self,

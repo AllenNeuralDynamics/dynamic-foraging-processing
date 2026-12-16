@@ -7,7 +7,7 @@ import numpy as np
 
 def get_timestamps_reference_time(
     acquisition_start_time: datetime,
-    clock_timestamps: np.ndarray,
+    first_clock_timestamp: float,
 ) -> datetime:
     """Return the wall-clock time at which the session's Harp clock read 0.
 
@@ -21,9 +21,9 @@ def get_timestamps_reference_time(
     ----------
     acquisition_start_time : datetime.datetime
         The session's wall-clock start time. Must be timezone-aware.
-    clock_timestamps : numpy.ndarray
-        Harp timestamps (s) of the clock generator's ``Counter`` register; the
-        earliest is taken as the Harp time at session start.
+    first_clock_timestamp : float
+        The clock generator's first Harp timestamp (s), taken as the Harp time
+        at session start.
 
     Returns
     -------
@@ -34,24 +34,20 @@ def get_timestamps_reference_time(
     Raises
     ------
     ValueError
-        If ``acquisition_start_time`` is naive or ``clock_timestamps`` is empty.
+        If ``acquisition_start_time`` is naive.
 
     Examples
     --------
     >>> from datetime import datetime, timezone
-    >>> import numpy as np
     >>> start = datetime(2026, 12, 10, 21, 29, 49, tzinfo=timezone.utc)
-    >>> get_timestamps_reference_time(start, np.array([86400.0, 86401.0]))
+    >>> get_timestamps_reference_time(start, 86400.0)
     datetime.datetime(2026, 12, 9, 21, 29, 49, tzinfo=datetime.timezone.utc)
     """
     if acquisition_start_time.tzinfo is None:
         raise ValueError(
             f"acquisition_start_time {acquisition_start_time.isoformat()} must be timezone-aware"
         )
-    clock_timestamps = np.asarray(clock_timestamps, dtype=float)
-    if clock_timestamps.size == 0:
-        raise ValueError("clock_timestamps must not be empty")
-    return acquisition_start_time - timedelta(seconds=float(clock_timestamps.min()))
+    return acquisition_start_time - timedelta(seconds=first_clock_timestamp)
 
 
 def find_closest_timestamps(
