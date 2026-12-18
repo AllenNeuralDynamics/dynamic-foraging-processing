@@ -1,12 +1,13 @@
 """Tests for ``dynamic_foraging_processing.pipeline._pipeline``."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
+import pytest
 from aind_data_schema.core.processing import Processing, ProcessName
 
 from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import LickSource
@@ -102,11 +103,51 @@ def test_build_trials_delegates_to_builder():
     pipeline._trial_table_builder.build.assert_called_once_with()
 
 
-def test_build_nwb_uses_provided_components(monkeypatch):
-    """Provided acquisition/trials are added onto the base NWB file."""
-    nwb_file = MagicMock()
-    monkeypatch.setattr(_pipeline, "create_base_nwb_file", lambda path: nwb_file)
+def _reference_time_pipeline(tmp_path, counter_index) -> Pipeline:
+    """Pipeline over a temp ``acquisition.json`` and a mocked ``Counter`` stream."""
+    (tmp_path / "acquisition.json").write_text(
+        '{"acquisition_start_time": "2026-12-10T13:29:49.597508-08:00"}'
+    )
     pipeline = _make_pipeline()
+    pipeline.loader.path = str(tmp_path)
+    pipeline.loader.dataset = MagicMock()
+    counter = pipeline.loader.dataset.at.return_value.at.return_value.at.return_value
+    counter.load.return_value.data = pd.DataFrame(
+        {"Counter": range(len(counter_index))}, index=pd.Index(counter_index, dtype=float)
+    )
+    return pipeline
+
+
+def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_path):
+    """The reference pairs ``acquisition_start_time`` with the earliest ``Counter`` tick."""
+    pipeline = _reference_time_pipeline(tmp_path, [572490.651728, 572490.649728])
+
+    reference = pipeline.build_timestamps_reference_time()
+
+    pipeline.loader.dataset.at.assert_called_once_with("Behavior")
+    pipeline.loader.dataset.at.return_value.at.assert_called_once_with("HarpClockGenerator")
+    pipeline.loader.dataset.at.return_value.at.return_value.at.assert_called_once_with("Counter")
+    start = datetime.fromisoformat("2026-12-10T13:29:49.597508-08:00")
+    assert reference == start - timedelta(seconds=572490.649728)
+
+
+def test_build_timestamps_reference_time_rejects_empty_counter(tmp_path):
+    """An empty clock generator ``Counter`` stream raises ``ValueError``."""
+    pipeline = _reference_time_pipeline(tmp_path, [])
+
+    with pytest.raises(ValueError, match="Counter stream is empty"):
+        pipeline.build_timestamps_reference_time()
+
+
+def test_build_nwb_uses_provided_components(monkeypatch):
+    """Provided acquisition/trials are added onto the base NWB file, which is
+    created with the session's ``timestamps_reference_time``."""
+    nwb_file = MagicMock()
+    reference = datetime(2026, 12, 4, 6, 28, 18, tzinfo=timezone.utc)
+    create_base = MagicMock(return_value=nwb_file)
+    monkeypatch.setattr(_pipeline, "create_base_nwb_file", create_base)
+    pipeline = _make_pipeline()
+    pipeline.build_timestamps_reference_time = MagicMock(return_value=reference)
 
     acquisition = [
         AcquisitionSeries(
@@ -127,6 +168,7 @@ def test_build_nwb_uses_provided_components(monkeypatch):
     result = pipeline.build_nwb(acquisition, trials)
 
     assert result is nwb_file
+    create_base.assert_called_once_with(pipeline.loader.path, timestamps_reference_time=reference)
     # One series + one table added to acquisition; trials rows populated.
     assert nwb_file.add_acquisition.call_count == 2
     assert nwb_file.add_trial.call_count == len(trials)
@@ -138,8 +180,9 @@ def test_build_nwb_uses_provided_components(monkeypatch):
 def test_build_nwb_builds_missing_components(monkeypatch):
     """When omitted, acquisition and trials are built from the builders."""
     nwb_file = MagicMock()
-    monkeypatch.setattr(_pipeline, "create_base_nwb_file", lambda path: nwb_file)
+    monkeypatch.setattr(_pipeline, "create_base_nwb_file", MagicMock(return_value=nwb_file))
     pipeline = _make_pipeline()
+    pipeline.build_timestamps_reference_time = MagicMock()
     pipeline.build_acquisition = MagicMock(return_value=[])
     pipeline.build_trials = MagicMock(return_value=_trials_frame())
 

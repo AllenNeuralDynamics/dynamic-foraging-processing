@@ -1,9 +1,14 @@
 """Tests for ``dynamic_foraging_processing.utils.timestamps``."""
 
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
-from dynamic_foraging_processing.utils.timestamps import find_closest_timestamps
+from dynamic_foraging_processing.utils.timestamps import (
+    find_closest_timestamps,
+    get_timestamps_reference_time,
+)
 
 
 def test_find_closest_timestamps_returns_nearest_position():
@@ -38,3 +43,22 @@ def test_find_closest_timestamps_empty_reference_raises():
     """An empty reference array raises ``ValueError``."""
     with pytest.raises(ValueError, match="reference_timestamps must not be empty"):
         find_closest_timestamps(np.array([0.0]), np.array([]))
+
+
+def test_get_timestamps_reference_time_maps_first_clock_tick_to_start():
+    """The reference is the start time minus the first clock timestamp, so
+    ``reference + first tick`` lands back on the start time (values from a real
+    December 2026 session)."""
+    start = datetime.fromisoformat("2026-12-10T13:29:49.597508-08:00")
+
+    reference = get_timestamps_reference_time(start, 572490.649728)
+
+    assert reference + timedelta(seconds=572490.649728) == start
+    # Clock reset ~6.6 days before the session (Thu Dec 3, 2026, ~10:28 PM PST).
+    assert reference.isoformat() == "2026-12-03T22:28:18.947780-08:00"
+
+
+def test_get_timestamps_reference_time_rejects_naive_start():
+    """A naive start time raises ``ValueError``."""
+    with pytest.raises(ValueError, match="must be timezone-aware"):
+        get_timestamps_reference_time(datetime(2026, 12, 10, 13, 29, 49), 1.0)
