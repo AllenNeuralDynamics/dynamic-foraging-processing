@@ -19,15 +19,15 @@ The NWB `acquisition` container holds four behavior-related time series:
 
 | Acquisition series | Source stream | Notes |
 | --- | --- | --- |
-| `left_lick_time` | `Behavior/Lickometer` | |
-| `right_lick_time` | `Behavior/Lickometer` | |
+| `left_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DIPort0`), or `HarpLickometerLeft` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
+| `right_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DIPort1`), or `HarpLickometerRight` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
 | `left_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SupplyPort0`, `WRITE` messages) | The left valve open timestamp. |
 | `right_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SupplyPort1`, `WRITE` messages) | The right valve open timestamp. |
 
 Earlier mapping used `Response.json` (`SoftwareEvents`) for lick times (where
 `Item1` is the time and `Item2` is `left`/`right`) and `TrialOutcome.json`
 (filtered on `is_rewarded`, then `left`/`right`) for reward delivery times.
-Lick times now come from the `Behavior/Lickometer` stream, and reward delivery
+Lick times now come from the Harp lick inputs, and reward delivery
 times use the Harp valve open times.
 
 ### Reward-delivery annotations
@@ -71,6 +71,59 @@ free-water trial never also gets an `earned` delivery — matching
 such trials — so any other opening on it is `manual`. The series is a water
 record rather than a reward-trial count, so its length is not expected to equal
 `sum(is_rewarded)` over the trials.
+
+## Timing Sources: Hardware vs. Software Times
+
+Every time in the acquisition container and the trials table is in seconds on
+the session's Harp clock, but the times come from two kinds of source, and they
+are not equally precise:
+
+- **Hardware times** are Harp device events: the device timestamps a physical
+  change (a lick contact, a valve opening, a sound starting) when it happens.
+  These are precise to about a millisecond and are what physiology data should
+  be aligned to.
+- **Software times** are `SoftwareEvents` timestamps. The acquisition software
+  stamps an event when it processes the event, so it includes software latency.
+  Most of these events (the task-period transitions) have no physical
+  counterpart in the rig: nothing in the world changes at the moment a
+  quiescent period starts. They describe the task's state machine and are
+  trial metadata, not alignment events.
+
+Rule of thumb: align to hardware times. Use software times to segment trials or
+to order events, not to time neural or physiological responses.
+
+| Column / series | Source | Kind |
+| --- | --- | --- |
+| `left_lick_time` / `right_lick_time` | Harp lick inputs (`DigitalInputState` or `LickState`) | Hardware |
+| `left_reward_delivery_time` / `right_reward_delivery_time` | `HarpBehavior` `OutputSet` (`SupplyPort0` / `SupplyPort1`) | Hardware |
+| `goCue_start_time` | `HarpSoundCard` `PlaySoundOrFrequency` | Hardware |
+| `lickspout_position_x` / `y1` / `y2` / `z` | `HarpManipulator` `AccumulatedSteps` (a sampled position, not an event time; the sample is selected by the software trial window) | Hardware |
+| `quiescent_start_time` / `quiescent_stop_time` | `QuiescentPeriod` / `ResponsePeriod` | Software |
+| `response_start_time` / `response_stop_time` | `ResponsePeriod` / `RewardConsumptionPeriod` | Software |
+| `reward_consumption_start_time` / `reward_consumption_stop_time` | `RewardConsumptionPeriod` / `ItiPeriod` | Software |
+| `ITI_start_time` / `ITI_stop_time` | `ItiPeriod` / next `QuiescentPeriod` (`EndSession` on the last trial) | Software |
+| `delay_start_time` | `QuiescentPeriod` | Software |
+| NWB `start_time` / `stop_time` | `quiescent_start_time` / `ITI_stop_time` | Software |
+
+Notes:
+
+- `response_start_time` and `goCue_start_time` mark the same moment, the go
+  cue. The `ResponsePeriod` event lands within about 1.2 ms of the sound card's
+  go cue (see [Trial period timing](#trial-period-timing-the-four-period-softwareevents-streams)),
+  but `goCue_start_time` is the hardware time and is the one to align to.
+- `response_stop_time` is when the software registered the response. The lick
+  that caused it is in `left_lick_time` / `right_lick_time`; use that hardware
+  time when the timing of the response itself matters.
+- Software events also decide which trial a hardware event belongs to: trial
+  windows for the go cue and manipulator samples, and `TrialOutcome` windows for
+  reward deliveries. The hardware times themselves are written unchanged.
+- Manual-water events (`{Left,Right}ManualWater`,
+  `{Left,Right}ManualAutoReward`) are software times of the operator's button
+  press, used only for ordering. The water itself is timed by the valve opening
+  (see [Reward-delivery annotations](#reward-delivery-annotations)).
+- Columns not listed here are not times. Durations such as `ITI_duration`,
+  `delay_duration` and `response_duration` are configured values from the task
+  logic, not measured intervals.
 
 ## Trials Table
 
@@ -257,3 +310,4 @@ These were mapped during exploration but are no longer in scope:
 | 2026-09-29 | Reward-delivery labels are now assigned per trial rather than by matching each manual-water event to its nearest valve opening. Those event timestamps are when the operator pressed the button, not when water was delivered, and a `ManualAutoReward` press precedes its water by seconds, so nearest matching often claimed the wrong delivery. Each trial now has at most one task delivery: `auto` at the go cue on the watered port, or `earned` on the chosen port after it. A `ManualAutoReward` request relabels the next `auto` delivery on its port, and every other delivery is `manual`. Validated against a ground-truth session (23/23 deliveries). On 872547_2026-09-17 this changes five labels: trial 207 left becomes `manual_go_cue_aligned`, and four valve openings that were not at a go cue become `manual`. `auto_waterL` for trial 207 becomes `0`. |
 | 2026-09-30 | `lickspout_position_x` / `y1` / `y2` / `z` are now **absolute** manipulator coordinates (mm) rather than displacement relative to the session start: the first-sample re-reference is removed. `AccumulatedSteps` is already zero-referenced at the homing position, so the values match `InitialManipulatorPosition` / `FinalManipulatorPosition` and carry over between sessions (verified on subject 872547, 2026-09-21 → 09-29: each session's first trial equals its `InitialManipulatorPosition`, and its last trial equals `FinalManipulatorPosition` and, apart from one repositioning between 09-24 and 09-25, the next session's `InitialManipulatorPosition`). The QC `side_bias.png` lickspout panel still plots position relative to session start, re-referencing to each axis's first recorded value itself. |
 | 2026-10-01 | **Breaking:** `aind-behavior-dynamic-foraging` v0.0.3 made `CoupledWarmupTrialGenerator` a wrapper of `warmup_generator_spec` + `coupled_generator_spec` (the warmup switches to the coupled spec mid-session), replacing the `TrialGeneratorCompositeSpec(generators=[...])` layout. The older pin parsed it silently with library defaults, so STAGE_1_WARMUP sessions reported default `block_*` / `ITI_*` / `delay_*` / `base_reward_probability_sum` values. The task-logic columns are now per generator and assigned per trial: warmup trials (before the replayed switch) take the warmup spec's values, the rest the coupled spec's. Scalar distributions now report their value as `min` / `max` (previously null) and no beta. The `block_max` floor adjustment (one below the configured maximum) now applies to `UncoupledTrialGenerator` only; coupled and warmup generators report the configured maximum. A missing `TaskLogic` stream now raises a `ValueError` when there are trials (as `Rig` and `AccumulatedSteps` do) instead of leaving these columns null. Verified on 875711_2026-09-28_13-24-26: switch at trial index 50. |
+| 2026-12-22 | Documentation only: added a **Timing Sources** section that classifies every time column and acquisition series as a hardware time (Harp device event: licks, valve openings, go cue, manipulator) or a software time (`SoftwareEvents` stamp: the task-period start/stop columns, `delay_start_time`, the NWB trial `start_time` / `stop_time`), with guidance to align physiology to hardware times only. Corrected the acquisition table's lick source from `Behavior/Lickometer` to the Harp lick inputs actually read (`HarpBehavior` `DigitalInputState` `DIPort0` / `DIPort1` by default, or the `HarpLickometer{Left,Right}` boards). |
