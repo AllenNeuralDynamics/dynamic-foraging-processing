@@ -5,10 +5,11 @@ import os
 
 import numpy as np
 import pandas as pd
+from aind_contraqctor_to_schema_export import results_to_metrics
 from aind_data_schema.core.quality_control import Status
 from contraqctor import qc as cqc
 
-from dynamic_foraging_processing.qc import build_quality_control, results_to_metrics
+from dynamic_foraging_processing.qc import build_quality_control
 from dynamic_foraging_processing.qc._core.result import to_metrics
 from dynamic_foraging_processing.qc.processed import results as _results
 

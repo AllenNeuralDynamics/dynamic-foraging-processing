@@ -4,6 +4,7 @@ import typing as t
 
 import numpy as np
 import pandas as pd
+from contraqctor.contract import AbsentStreamError, DataStream
 from contraqctor.contract.camera import CameraData
 
 from dynamic_foraging_processing.nwb.acquisition.models import (
@@ -11,8 +12,12 @@ from dynamic_foraging_processing.nwb.acquisition.models import (
     AcquisitionTable,
 )
 from dynamic_foraging_processing.nwb.utils import clean_for_nwb
-from dynamic_foraging_processing.raw_data_loader import RawDataLoader
+from dynamic_foraging_processing.raw_data_loader import RawDataLoader, demuxed
 from dynamic_foraging_processing.utils.rewards import ManualWaterTimes, get_reward_deliveries
+
+if t.TYPE_CHECKING:
+    from aind_behavior_dynamic_foraging.data_contract import DynamicForagingDataset
+    from contraqctor.contract.harp import HarpRegister
 
 
 class LickSource(t.NamedTuple):
@@ -20,21 +25,29 @@ class LickSource(t.NamedTuple):
 
     Attributes
     ----------
-    device : str
-        The Harp device node under ``Behavior`` (``"HarpBehavior"`` for the
-        standard behavior board, ``"HarpLickometerLeft"`` /
-        ``"HarpLickometerRight"`` for the lickometer board).
-    stream : str
-        The digital-input stream on that device (``"DigitalInputState"`` for
-        the behavior board, ``"LickState"`` for the lickometer board).
+    register : callable
+        Picks the Harp digital-input register from the dataset, e.g.
+        ``lambda dataset: dataset.behavior.harp_behavior.digital_input_state``
+        for the standard behavior board, or
+        ``lambda dataset: dataset.behavior.harp_lickometer_left.lick_state``
+        for the lickometer board.
     port : str
-        The column (``"DIPort0"`` / ``"DIPort1"``
-        for the behavior board, ``"Channel0"`` for the lickometer board).
+        The bit-mask flag column (``"DI_PORT0"`` / ``"DI_PORT1"`` for the
+        behavior board, ``"CHANNEL0"`` for the lickometer board).
     """
 
-    device: str
-    stream: str
+    register: t.Callable[["DynamicForagingDataset"], "HarpRegister"]
     port: str
+
+
+#: Left licks on the standard behavior board: ``DigitalInputState`` ``DI_PORT0``.
+DEFAULT_LEFT_LICK = LickSource(
+    lambda dataset: dataset.behavior.harp_behavior.digital_input_state, "DI_PORT0"
+)
+#: Right licks on the standard behavior board: ``DigitalInputState`` ``DI_PORT1``.
+DEFAULT_RIGHT_LICK = LickSource(
+    lambda dataset: dataset.behavior.harp_behavior.digital_input_state, "DI_PORT1"
+)
 
 
 class AcquisitionBuilder:
@@ -56,13 +69,13 @@ class AcquisitionBuilder:
         Returns
         -------
         pandas.DataFrame
-            ``WRITE`` messages from the loaded ``OutputSet`` stream under
-            ``Behavior/HarpBehavior``.
+            ``Write`` messages from the ``OutputSet`` register under
+            ``Behavior/HarpBehavior``, with one boolean column per output flag
+            (``SUPPLY_PORT0``, ``SUPPLY_PORT1``, ...).
         """
-        data = self.loader.dataset.at("Behavior").at("HarpBehavior").at("OutputSet").load().data
-        data_write_messages = data[data["MessageType"] == "WRITE"]
-
-        return data_write_messages
+        with demuxed(self.loader.dataset.behavior.harp_behavior.output_set) as output_set:
+            data = output_set.data
+        return data[data["message_type"] == "Write"]
 
     def get_trial_outcomes(self) -> pd.DataFrame:
         """Get the ``TrialOutcome`` software-event stream.
@@ -73,30 +86,27 @@ class AcquisitionBuilder:
             The ``TrialOutcome`` stream under ``Behavior/SoftwareEvents``,
             indexed by trial timestamp with a ``data`` payload column.
         """
-        return (
-            self.loader.dataset.at("Behavior").at("SoftwareEvents").at("TrialOutcome").load().data
-        )
+        return self.loader.dataset.behavior.software_events.trial_outcome.data
 
-    def _software_event_times(self, stream_name: str) -> np.ndarray:
-        """Get one ``Behavior/SoftwareEvents`` stream's event timestamps.
+    @staticmethod
+    def _optional_event_times(stream: DataStream) -> np.ndarray:
+        """Get an optional ``Behavior/SoftwareEvents`` stream's event timestamps.
 
         Parameters
         ----------
-        stream_name : str
-            The software-event stream to read (e.g. ``"LeftManualWater"``).
+        stream : contraqctor.contract.DataStream
+            The optional software-event stream to read (e.g. ``LeftManualWater``).
 
         Returns
         -------
         numpy.ndarray
-            The stream's event timestamps, or an empty array when the stream is
-            absent. Only the timestamps are used; these events carry no payload
-            this pipeline reads.
+            The stream's event timestamps, or an empty array when the session
+            does not have the stream. Only the timestamps are used; these events
+            carry no payload this pipeline reads. Any other load error is raised.
         """
         try:
-            data = (
-                self.loader.dataset.at("Behavior").at("SoftwareEvents").at(stream_name).load().data
-            )
-        except (KeyError, FileNotFoundError):
+            data = stream.data
+        except AbsentStreamError:
             return np.array([])
         return data.index.to_numpy()
 
@@ -106,17 +116,11 @@ class AcquisitionBuilder:
         Returns
         -------
         numpy.ndarray
-            Sorted timestamps of the ``WRITE`` messages in the sound card's
+            Sorted timestamps of the ``Write`` messages in the sound card's
             ``PlaySoundOrFrequency`` register under ``Behavior/HarpSoundCard``.
         """
-        data = (
-            self.loader.dataset.at("Behavior")
-            .at("HarpSoundCard")
-            .at("PlaySoundOrFrequency")
-            .load()
-            .data
-        )
-        return np.sort(data[data["MessageType"] == "WRITE"].index.to_numpy(dtype=float))
+        data = self.loader.dataset.behavior.harp_sound_card.play_sound_or_frequency.data
+        return np.sort(data[data["message_type"] == "Write"].index.to_numpy(dtype=float))
 
     def get_manual_water_times(self, *, is_right: bool) -> ManualWaterTimes:
         """Get one lick port's experimenter-triggered water times.
@@ -138,45 +142,42 @@ class AcquisitionBuilder:
         ManualWaterTimes
             This port's ``unaligned`` and ``go_cue_aligned`` event timestamps.
         """
-        side = "Right" if is_right else "Left"
+        events = self.loader.dataset.behavior.software_events
+        if is_right:
+            unaligned, go_cue_aligned = events.right_manual_water, events.right_manual_auto_reward
+        else:
+            unaligned, go_cue_aligned = events.left_manual_water, events.left_manual_auto_reward
         return ManualWaterTimes(
-            unaligned=self._software_event_times(f"{side}ManualWater"),
-            go_cue_aligned=self._software_event_times(f"{side}ManualAutoReward"),
+            unaligned=self._optional_event_times(unaligned),
+            go_cue_aligned=self._optional_event_times(go_cue_aligned),
         )
 
-    def get_lick_times(self, device: str, stream_name: str, port: str) -> np.ndarray:
+    def get_lick_times(self, source: LickSource) -> np.ndarray:
         """Get the lick times for one lick port from a Harp digital-input stream.
 
         On the standard behavior board licks are read from
-        ``HarpBehavior``/``DigitalInputState``, with left licks on ``DIPort0``
-        and right licks on ``DIPort1``. The lickometer board exposes each side
+        ``HarpBehavior``/``DigitalInputState``, with left licks on ``DI_PORT0``
+        and right licks on ``DI_PORT1``. The lickometer board exposes each side
         as its own device (``HarpLickometerLeft`` / ``HarpLickometerRight``)
-        with a ``LickState`` stream and a ``Channel0`` column.
+        with a ``LickState`` stream and a ``CHANNEL0`` column.
 
         Parameters
         ----------
-        device : str
-            The Harp device node under ``Behavior`` (e.g. ``"HarpBehavior"`` for
-            the standard behavior board).
-        stream_name : str
-            The digital-input stream to read licks from (e.g.
-            ``"DigitalInputState"`` for the standard behavior board).
-        port : str
-            The column to read licks from (``"DIPort1"`` for the right lick
-            port, ``"DIPort0"`` for the left lick port on the behavior board).
+        source : LickSource
+            The register and flag column of this lick port (e.g.
+            :data:`DEFAULT_LEFT_LICK`).
 
         Returns
         -------
         numpy.ndarray
-            Sorted lick timestamps for the requested port, or an empty array
-            when the stream is absent.
+            Lick timestamps for the requested port. A lick device that is
+            missing from the session raises rather than reading as no licks.
         """
-        try:
-            data = self.loader.dataset.at("Behavior").at(device).at(stream_name).load().data
-        except (KeyError, FileNotFoundError):
-            return np.array([])
-        data = data[data["MessageType"] == "EVENT"]
-        licks = data[data[port].fillna(False).astype(bool)]
+        register = source.register(self.loader.dataset)
+        with demuxed(register):
+            data = register.data
+        data = data[data["message_type"] == "Event"]
+        licks = data[data[source.port].fillna(False).astype(bool)]
         return licks.index.to_numpy()
 
     def _lick_time_series(
@@ -187,9 +188,9 @@ class AcquisitionBuilder:
         Parameters
         ----------
         source : LickSource
-            The device, stream, and column locating this lick port's signal
-            (e.g. ``LickSource("HarpBehavior", "DigitalInputState", "DIPort0")``
-            for the standard behavior board's left port).
+            The register and flag column of this lick port's signal (e.g.
+            :data:`DEFAULT_LEFT_LICK` for the standard behavior board's left
+            port).
         name : str
             Acquisition series name.
         side_label : str
@@ -201,14 +202,15 @@ class AcquisitionBuilder:
             The lick-time series for this lick port. The ``data`` array marks
             each timestamp as a detected lick (``True``).
         """
-        lick_times = self.get_lick_times(source.device, source.stream, source.port)
+        lick_times = self.get_lick_times(source)
+        device = source.register(self.loader.dataset).parent.name
         return AcquisitionSeries(
             name=name,
             data=np.ones(lick_times.shape[0], dtype=bool),
             timestamps=lick_times,
             unit="second",
             description=(
-                f"The lick times of the {side_label} lick port ({source.port} on {source.device})."
+                f"The lick times of the {side_label} lick port ({source.port} on {device})."
             ),
         )
 
@@ -235,7 +237,7 @@ class AcquisitionBuilder:
         Parameters
         ----------
         writes : pandas.DataFrame
-            ``OutputSet`` ``WRITE`` messages indexed by timestamp.
+            ``OutputSet`` ``Write`` messages indexed by timestamp.
         trial_outcomes : pandas.DataFrame
             The ``TrialOutcome`` stream, indexed by trial timestamp.
         go_cue_times : numpy.ndarray
@@ -243,8 +245,8 @@ class AcquisitionBuilder:
         manual_go_cue_aligned_times : numpy.ndarray
             This port's ``ManualAutoReward`` event timestamps.
         port_column : str
-            Supply-port column for this side (``"SupplyPort0"`` left,
-            ``"SupplyPort1"`` right).
+            Supply-port flag column for this side (``"SUPPLY_PORT0"`` left,
+            ``"SUPPLY_PORT1"`` right).
         is_right : bool
             ``True`` for the right lick port, ``False`` for the left.
         name : str
@@ -281,8 +283,8 @@ class AcquisitionBuilder:
 
     def build_acquisition(
         self,
-        left_lick: LickSource = LickSource("HarpBehavior", "DigitalInputState", "DIPort0"),
-        right_lick: LickSource = LickSource("HarpBehavior", "DigitalInputState", "DIPort1"),
+        left_lick: LickSource = DEFAULT_LEFT_LICK,
+        right_lick: LickSource = DEFAULT_RIGHT_LICK,
     ) -> t.List[t.Union[AcquisitionSeries, AcquisitionTable]]:
         """Build the NWB acquisition entries.
 
@@ -291,9 +293,9 @@ class AcquisitionBuilder:
         left_lick, right_lick : LickSource, optional
             Where to read each side's lick times. Defaults to the standard
             behavior board (``HarpBehavior``/``DigitalInputState`` on
-            ``DIPort0``/``DIPort1``). For the lickometer board pass, e.g.,
-            ``LickSource("HarpLickometerLeft", "LickState", "Channel0")`` and
-            ``LickSource("HarpLickometerRight", "LickState", "Channel0")``.
+            ``DI_PORT0``/``DI_PORT1``). For the lickometer board pass, e.g.,
+            ``LickSource(lambda dataset: dataset.behavior.harp_lickometer_left.lick_state,
+            "CHANNEL0")`` and the ``harp_lickometer_right`` equivalent.
 
         Returns
         -------
@@ -332,7 +334,7 @@ class AcquisitionBuilder:
                 trial_outcomes,
                 go_cue_times,
                 left_manual_water.go_cue_aligned,
-                port_column="SupplyPort0",
+                port_column="SUPPLY_PORT0",
                 is_right=False,
                 name="left_reward_delivery_time",
                 side_label="left",
@@ -344,7 +346,7 @@ class AcquisitionBuilder:
                 trial_outcomes,
                 go_cue_times,
                 right_manual_water.go_cue_aligned,
-                port_column="SupplyPort1",
+                port_column="SUPPLY_PORT1",
                 is_right=True,
                 name="right_reward_delivery_time",
                 side_label="right",

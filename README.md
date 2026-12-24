@@ -51,14 +51,18 @@ modules:
 
 ### `raw_data_loader`
 Loads raw acquisition data via the data contract.
- - **`RawDataLoader`** — wraps a `contraqctor` `Dataset` built from an acquisition
-   directory. Individual streams are accessed lazily through the tree-like contract
-   (`loader.dataset.at("Behavior").at("SoftwareEvents").at("TrialOutcome")`), or all
-   at once:
+ - **`RawDataLoader`** — wraps the `contraqctor` dataset opened from an acquisition
+   directory with the contract for the session's version. Individual streams are
+   accessed lazily through the typed contract
+   (`loader.dataset.behavior.software_events.trial_outcome.data`; the rig, task
+   logic and session are under `loader.dataset.metadata`), or all at once:
    - `get_all_raw_data()` → `dict` mapping `parent.stream` to its loaded data
      (`pandas.DataFrame` or `dict`).
    - `raw_data_stream_descriptions` → `dict` mapping each stream to its description
      (used when building NWB).
+ - **`demuxed(register)`** — context manager that reads a Harp bit-mask register
+   (e.g. `OutputSet`, `DigitalInputState`) with one boolean column per flag
+   (`SUPPLY_PORT0`, `DI_PORT0`, ...), restoring the contract default afterwards.
 
 ### `nwb`
 Builds the NWB acquisition entries (requires the `nwb` extra).

@@ -17,13 +17,14 @@ readme = "README.md"
 version = "0.7.0"
 
 dependencies = [
-    "aind-behavior-dynamic-foraging[data] @ git+https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git@b90e613125ca93751f28818c5fdc75a43b74924a",
+    # TODO: pinned to PR #224 head (contraqctor 0.7); switch to a release tag once it ships.
+    "aind-behavior-dynamic-foraging @ git+https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git@304fe91bb23a1f9dc91ad2a0b99b21493c05716d#subdirectory=src/packages/aind_behavior_dynamic_foraging",
     "ipykernel",
 ]
 
 [project.optional-dependencies]
 qc = [
-    "aind-contraqctor-to-schema-export @ git+https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git@v0.1.1",
+    "aind-contraqctor-to-schema-export @ git+https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git@v0.2.0",
     "aind-data-schema>=2.9.2",
     "matplotlib",
 ]

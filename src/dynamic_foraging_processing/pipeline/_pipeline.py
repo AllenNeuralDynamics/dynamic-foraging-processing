@@ -52,7 +52,11 @@ from dynamic_foraging_processing.nwb.acquisition import (
     AcquisitionSeries,
     AcquisitionTable,
 )
-from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import LickSource
+from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import (
+    DEFAULT_LEFT_LICK,
+    DEFAULT_RIGHT_LICK,
+    LickSource,
+)
 from dynamic_foraging_processing.processing import TrialConfig, TrialTableBuilder
 from dynamic_foraging_processing.qc import ProcessedQC, RawQC, build_quality_control
 from dynamic_foraging_processing.raw_data_loader import RawDataLoader
@@ -65,8 +69,6 @@ from dynamic_foraging_processing.utils.rewards import (
 from dynamic_foraging_processing.utils.timestamps import get_timestamps_reference_time
 
 #: Default lick-port sources on the standard behavior board.
-_DEFAULT_LEFT_LICK = LickSource("HarpBehavior", "DigitalInputState", "DIPort0")
-_DEFAULT_RIGHT_LICK = LickSource("HarpBehavior", "DigitalInputState", "DIPort1")
 
 #: Trials-table column NWB's required native ``start_time`` is taken from. The
 #: trials table itself no longer carries trial ``start_time`` / ``stop_time``
@@ -142,8 +144,8 @@ class Pipeline:
         self,
         loader: RawDataLoader,
         *,
-        left_lick: LickSource = _DEFAULT_LEFT_LICK,
-        right_lick: LickSource = _DEFAULT_RIGHT_LICK,
+        left_lick: LickSource = DEFAULT_LEFT_LICK,
+        right_lick: LickSource = DEFAULT_RIGHT_LICK,
         raise_on_error: bool = False,
     ):
         """Initialize the pipeline.
@@ -158,8 +160,9 @@ class Pipeline:
         left_lick, right_lick : LickSource, optional
             Where to read each side's lick times. Defaults to the standard
             behavior board (``HarpBehavior``/``DigitalInputState`` on
-            ``DIPort0``/``DIPort1``). For the lickometer board pass, e.g.,
-            ``LickSource("HarpLickometerLeft", "LickState", "Channel0")``.
+            ``DI_PORT0``/``DI_PORT1``). For the lickometer board pass, e.g.,
+            ``LickSource(lambda dataset: dataset.behavior.harp_lickometer_left.lick_state,
+            "CHANNEL0")``.
         raise_on_error : bool, optional
             If ``True``, propagate errors raised while loading streams instead
             of logging and continuing. Passed through to the trials-table
@@ -218,9 +221,7 @@ class Pipeline:
         """
         acquisition = json.loads((Path(self.loader.path) / "acquisition.json").read_text())
         acquisition_start_time = datetime.fromisoformat(acquisition["acquisition_start_time"])
-        counter = (
-            self.loader.dataset.at("Behavior").at("HarpClockGenerator").at("Counter").load().data
-        )
+        counter = self.loader.dataset.behavior.harp_clock_generator.counter.data
         if counter.empty:
             raise ValueError("HarpClockGenerator Counter stream is empty")
         return get_timestamps_reference_time(acquisition_start_time, float(counter.index.min()))
@@ -521,9 +522,10 @@ class Pipeline:
 
     def _trainer_state(self) -> t.Optional[TrainerState]:
         """Return the session's curriculum trainer state, or ``None`` if unavailable."""
-        node = self.loader.dataset.at("Behavior").at("TrainerState")
-        node.load()
-        return node.data if node.has_data else None
+        stream = self.loader.dataset.behavior.trainer_state
+        if not (stream.has_data or stream.has_error):
+            stream.load()
+        return stream.data if stream.has_data else None
 
     # ------------------------------------------------------------------ #
     # Entry points (one per Code Ocean capsule)

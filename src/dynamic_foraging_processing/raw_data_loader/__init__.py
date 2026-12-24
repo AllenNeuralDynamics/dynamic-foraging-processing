@@ -1,5 +1,5 @@
 """Raw data loader package."""
 
-from .loader import RawDataLoader
+from .loader import RawDataLoader, demuxed
 
-__all__ = ["RawDataLoader"]
+__all__ = ["RawDataLoader", "demuxed"]
