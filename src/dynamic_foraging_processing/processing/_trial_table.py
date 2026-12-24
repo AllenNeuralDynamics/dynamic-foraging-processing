@@ -33,6 +33,8 @@ from dynamic_foraging_processing.utils.trial_metadata import get_bias_metadata
 
 if t.TYPE_CHECKING:
     from aind_behavior_dynamic_foraging.data_contract import DynamicForagingDataset
+    from contraqctor.contract import DataStream
+    from contraqctor.contract.harp import HarpDevice
 
 logger = logging.getLogger(__name__)
 
@@ -65,44 +67,69 @@ class TrialTableBuilder:
         """
         self.dataset = dataset
         self.raise_on_error = raise_on_error
+        # Harp devices already reported as failed, so each is reported once.
+        self._failed_devices: t.Set[str] = set()
 
     # ------------------------------------------------------------------ #
     # Stream access
     # ------------------------------------------------------------------ #
-    def _load(self, *path: str) -> t.Optional[t.Any]:
-        """Load the ``data`` of the stream at ``path``.
+    def _load(self, stream: t.Optional["DataStream"]) -> t.Optional[t.Any]:
+        """Load a required stream's ``data``.
 
-        Navigation and loading are handled separately: ``load`` records a read
-        failure on the node rather than raising, so success is checked via the
-        contract's ``has_data`` property instead of catching exceptions from the
-        load itself. Only the navigation step (a missing node) is guarded with a
-        ``try``, since looking up an absent child (or a child of a Harp device
-        that failed to load) raises ``KeyError``. A node already loaded is not
-        read again.
+        ``load`` records a read failure on the stream rather than raising, so
+        success is checked via the contract's ``has_data`` property. A stream
+        already loaded is not read again.
 
         Parameters
         ----------
-        *path : str
-            Sequence of node names navigating the dataset's tree-like
-            contract, e.g. ``("Behavior", "SoftwareEvents", "TrialOutcome")``
-            or ``("metadata", "rig")``.
+        stream : contraqctor.contract.DataStream or None
+            The stream, e.g. ``self.dataset.behavior.software_events.trial_outcome``.
+            ``None`` stands for a register of a Harp device that failed to load
+            (see :meth:`_register`), which has already been reported.
 
         Returns
         -------
         Any or None
-            The stream's loaded ``data``, or ``None`` if the node is missing or
-            failed to load and ``raise_on_error`` is ``False``.
+            The stream's loaded ``data``, or ``None`` if it failed to load and
+            ``raise_on_error`` is ``False``.
         """
-        node = self.dataset
-        for name in path:
-            try:
-                node = node[name]
-            except KeyError:
-                return self._missing_stream(path, f"node {name!r} not found")
-        self._ensure_loaded(node)
-        if node.has_data:
-            return node.data
-        return self._missing_stream(path, "stream failed to load")
+        if stream is None:
+            return None
+        self._ensure_loaded(stream)
+        if stream.has_data:
+            return stream.data
+        return self._missing_stream(stream.resolved_name, "stream failed to load")
+
+    def _register(
+        self, device: "HarpDevice", register: t.Callable[["HarpDevice"], "DataStream"]
+    ) -> t.Optional["DataStream"]:
+        """Return a register of a Harp device, or ``None`` if the device failed to load.
+
+        A device's registers only exist once it has loaded, so reading one as an
+        attribute of a device that failed to load would raise ``AttributeError``.
+        The device is checked first; a failed device is reported once (a warning,
+        or ``ValueError`` under ``raise_on_error``).
+
+        Parameters
+        ----------
+        device : contraqctor.contract.harp.HarpDevice
+            The device, e.g. ``self.dataset.behavior.harp_behavior``.
+        register : callable
+            Picks the register from the loaded device, e.g.
+            ``lambda device: device.pulse_supply_port0``.
+
+        Returns
+        -------
+        contraqctor.contract.DataStream or None
+            The register, or ``None`` when the device failed to load.
+        """
+        self._ensure_loaded(device)
+        if device.has_data:
+            return register(device)
+        if device.resolved_name not in self._failed_devices:
+            self._failed_devices.add(device.resolved_name)
+            self._missing_stream(device.resolved_name, "Harp device failed to load")
+        return None
 
     @staticmethod
     def _ensure_loaded(node: t.Any) -> None:
@@ -114,9 +141,9 @@ class TrialTableBuilder:
         if not (node.has_data or node.has_error or node.is_absent):
             node.load()
 
-    def _missing_stream(self, path: t.Sequence[str], reason: str) -> None:
+    def _missing_stream(self, name: str, reason: str) -> None:
         """Warn (or raise under ``raise_on_error``) that a stream is unavailable."""
-        msg = f"Failed to load stream {'.'.join(path)}: {reason}"
+        msg = f"Failed to load stream {name}: {reason}"
         logger.warning(msg)
         if self.raise_on_error:
             raise ValueError(msg)
@@ -511,16 +538,19 @@ class TrialTableBuilder:
             return 0
         return int(trial.is_auto_reward_right is is_right)
 
-    def _optional_stream(self, *path: str, demux_bit_masks: bool = False) -> t.Optional[t.Any]:
-        """Load the stream at ``path``, or ``None`` when absent.
+    def _optional_stream(
+        self, stream: t.Optional["DataStream"], *, demux_bit_masks: bool = False
+    ) -> t.Optional[t.Any]:
+        """Load an optional stream's data, or ``None`` when it is absent.
 
         Unlike :meth:`_load` an absent stream is not an error, so sessions
         without manual water do not warn or raise.
 
         Parameters
         ----------
-        *path : str
-            Sequence of node names navigating the dataset's tree-like contract.
+        stream : contraqctor.contract.DataStream or None
+            The stream; ``None`` for a register of a Harp device that failed to
+            load (see :meth:`_register`).
         demux_bit_masks : bool, optional
             Read a Harp bit-mask register with one column per flag (see
             :func:`~dynamic_foraging_processing.raw_data_loader.demuxed`).
@@ -530,26 +560,21 @@ class TrialTableBuilder:
         Any or None
             The stream's data, or ``None`` when it is absent or unloadable.
         """
-        node = self.dataset
-        try:
-            for name in path:
-                node = node[name]
-        except KeyError:
+        if stream is None:
             return None
         if demux_bit_masks:
-            with demuxed(node):
-                return self._loaded_data(node)
-        return self._loaded_data(node)
+            with demuxed(stream):
+                return self._loaded_data(stream)
+        return self._loaded_data(stream)
 
-    def _loaded_data(self, node: t.Any) -> t.Optional[t.Any]:
-        """Return ``node``'s data, loading it if needed, or ``None`` if it has none."""
-        self._ensure_loaded(node)
-        return node.data if node.has_data else None
+    def _loaded_data(self, stream: "DataStream") -> t.Optional[t.Any]:
+        """Return ``stream``'s data, loading it if needed, or ``None`` if it has none."""
+        self._ensure_loaded(stream)
+        return stream.data if stream.has_data else None
 
-    def _optional_event_times(self, stream_name: str) -> np.ndarray:
-        """Return one optional ``SoftwareEvents`` stream's timestamps, or empty."""
-        data = self._optional_stream("Behavior", "SoftwareEvents", stream_name)
-        return self._event_times(data)
+    def _optional_event_times(self, stream: "DataStream") -> np.ndarray:
+        """Return an optional ``SoftwareEvents`` stream's timestamps, or empty."""
+        return self._event_times(self._optional_stream(stream))
 
     @staticmethod
     def _valve_open_times(output_set: t.Optional[pd.DataFrame], port_column: str) -> np.ndarray:
@@ -579,19 +604,20 @@ class TrialTableBuilder:
         """
         if outcomes is None or not len(outcomes):
             return set(), set()
+        events = self.dataset.behavior.software_events
         return (
             get_manual_go_cue_aligned_trials(
                 self._valve_open_times(output_set, "SUPPLY_PORT0"),
                 outcomes,
                 go_cue_times,
-                self._optional_event_times("LeftManualAutoReward"),
+                self._optional_event_times(events.left_manual_auto_reward),
                 is_right=False,
             ),
             get_manual_go_cue_aligned_trials(
                 self._valve_open_times(output_set, "SUPPLY_PORT1"),
                 outcomes,
                 go_cue_times,
-                self._optional_event_times("RightManualAutoReward"),
+                self._optional_event_times(events.right_manual_auto_reward),
                 is_right=True,
             ),
         )
@@ -1170,25 +1196,36 @@ class TrialTableBuilder:
             If ``raise_on_error`` is ``True`` and a per-trial stream length
             disagrees with the ``TrialOutcome`` trial count.
         """
-        outcomes = self._load("Behavior", "SoftwareEvents", "TrialOutcome")
-        quiescent = self._load("Behavior", "SoftwareEvents", "QuiescentPeriod")
-        response_period = self._load("Behavior", "SoftwareEvents", "ResponsePeriod")
-        consumption = self._load("Behavior", "SoftwareEvents", "RewardConsumptionPeriod")
-        iti = self._load("Behavior", "SoftwareEvents", "ItiPeriod")
-        responses = self._load("Behavior", "SoftwareEvents", "Response")
-        metrics = self._load("Behavior", "SoftwareEvents", "TrialMetrics")
-        end_session = self._load("Behavior", "SoftwareEvents", "EndSession")
+        behavior = self.dataset.behavior
+        events = behavior.software_events
+        outcomes = self._load(events.trial_outcome)
+        quiescent = self._load(events.quiescent_period)
+        response_period = self._load(events.response_period)
+        consumption = self._load(events.reward_consumption_period)
+        iti = self._load(events.iti_period)
+        responses = self._load(events.response)
+        metrics = self._load(events.trial_metrics)
+        end_session = self._load(events.end_session)
 
-        pulse_supply_left = self._load("Behavior", "HarpBehavior", "PulseSupplyPort0")
-        pulse_supply_right = self._load("Behavior", "HarpBehavior", "PulseSupplyPort1")
-        go_cue = self._load("Behavior", "HarpSoundCard", "PlaySoundOrFrequency")
+        harp_behavior = behavior.harp_behavior
+        pulse_supply_left = self._load(
+            self._register(harp_behavior, lambda d: d.pulse_supply_port0)
+        )
+        pulse_supply_right = self._load(
+            self._register(harp_behavior, lambda d: d.pulse_supply_port1)
+        )
+        go_cue = self._load(
+            self._register(behavior.harp_sound_card, lambda d: d.play_sound_or_frequency)
+        )
         # Optional: only needed to attribute manual go-cue-aligned water.
         output_set = self._optional_stream(
-            "Behavior", "HarpBehavior", "OutputSet", demux_bit_masks=True
+            self._register(harp_behavior, lambda d: d.output_set), demux_bit_masks=True
         )
-        accumulated_steps = self._load("Behavior", "HarpManipulator", "AccumulatedSteps")
-        rig = self._load("metadata", "rig")
-        task_logic = self._load("metadata", "task")
+        accumulated_steps = self._load(
+            self._register(behavior.harp_manipulator, lambda d: d.accumulated_steps)
+        )
+        rig = self._load(self.dataset.metadata.rig)
+        task_logic = self._load(self.dataset.metadata.task)
 
         # Per-trial streams: one payload/timestamp per trial, aligned by index.
         outcome_payloads = self._event_payloads(outcomes)

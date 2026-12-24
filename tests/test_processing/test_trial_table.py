@@ -48,6 +48,7 @@ class _Stream:
     def __init__(self, data):
         """Store the stream's payload; it starts unloaded."""
         self._data = data
+        self.resolved_name = "Stream"
         self.has_data = False
         self.has_error = False
         self.is_absent = False
@@ -69,10 +70,15 @@ class _Stream:
 
 
 class _FailedStream:
-    """Leaf node whose load records an error, like a stream that failed to read."""
+    """A stream (or Harp device) whose load records an error, like a missing file.
 
-    def __init__(self):
+    Attributes of a failed node are failed too, so a whole missing subtree
+    (e.g. ``dataset.behavior`` in an empty dataset) reads as failed streams.
+    """
+
+    def __init__(self, resolved_name="Failed"):
         """Start unloaded."""
+        self.resolved_name = resolved_name
         self.has_data = False
         self.has_error = False
         self.is_absent = False
@@ -83,17 +89,38 @@ class _FailedStream:
         self.has_error = True
         return self
 
+    def __getattr__(self, name):
+        """Return a failed child for any contract attribute."""
+        return _FailedStream(f"{self.resolved_name}::{name}")
+
+
+def _camel(name):
+    """Map a contract attribute name to its stream name (``harp_behavior`` -> ``HarpBehavior``)."""
+    return "".join(part.capitalize() for part in name.split("_"))
+
 
 class _Node:
-    """Branch node navigated by stream name, like a contraqctor collection."""
+    """A collection or loaded Harp device, navigated by contract attribute.
 
-    def __init__(self, children):
-        """Store the node's child streams/nodes by name."""
+    ``node.harp_behavior`` returns the child stored as ``"HarpBehavior"`` (or as
+    ``"harp_behavior"``, e.g. ``metadata``'s ``rig``); a child that is not
+    stored reads as a stream that failed to load, as a missing file does.
+    """
+
+    def __init__(self, children, resolved_name="Node"):
+        """Store the node's child streams/nodes by stream name; it is loaded."""
         self.children = children
+        self.resolved_name = resolved_name
+        self.has_data = True
+        self.has_error = False
+        self.is_absent = False
 
-    def __getitem__(self, name):
-        """Return the child registered under ``name``, raising ``KeyError`` if absent."""
-        return self.children[name]
+    def __getattr__(self, name):
+        """Return the child for a contract attribute, or a failed stream if absent."""
+        for key in (name, _camel(name)):
+            if key in self.children:
+                return self.children[key]
+        return _FailedStream(f"{self.resolved_name}::{name}")
 
 
 def _events(timestamps, payloads):
@@ -749,39 +776,57 @@ def test_session_columns_uncoupled_has_null_reward_sum():
 # --------------------------------------------------------------------------- #
 # _load — error handling
 # --------------------------------------------------------------------------- #
-def test_load_missing_stream_returns_none_when_not_raising():
-    """A missing stream returns ``None`` when ``raise_on_error`` is False."""
-    builder = TrialTableBuilder(_Node({}), raise_on_error=False)
-    assert builder._load("Behavior", "Missing") is None
-
-
-def test_load_missing_stream_raises_when_configured():
-    """A missing stream raises ``ValueError`` when ``raise_on_error`` is True."""
-    builder = TrialTableBuilder(_Node({}), raise_on_error=True)
-    with pytest.raises(ValueError, match="Failed to load stream"):
-        builder._load("Behavior", "Missing")
-
-
 def test_load_reads_a_stream_only_once():
     """A stream already holding data is not loaded (re-read from disk) again."""
     stream = _Stream("payload")
-    builder = TrialTableBuilder(_Node({"Leaf": stream}))
-    assert builder._load("Leaf") == "payload"
-    assert builder._load("Leaf") == "payload"
+    builder = TrialTableBuilder(_Node({}))
+    assert builder._load(stream) == "payload"
+    assert builder._load(stream) == "payload"
     assert stream.loads == 1
 
 
 def test_load_stream_failed_to_load_returns_none():
     """A stream that loads without data returns ``None`` when not raising."""
-    builder = TrialTableBuilder(_Node({"Broken": _FailedStream()}), raise_on_error=False)
-    assert builder._load("Broken") is None
+    builder = TrialTableBuilder(_Node({}), raise_on_error=False)
+    assert builder._load(_FailedStream()) is None
 
 
 def test_load_stream_failed_to_load_raises_when_configured():
-    """A stream that loads without data raises ``ValueError`` when configured."""
-    builder = TrialTableBuilder(_Node({"Broken": _FailedStream()}), raise_on_error=True)
-    with pytest.raises(ValueError, match="stream failed to load"):
-        builder._load("Broken")
+    """A stream that loads without data raises ``ValueError`` naming the stream."""
+    builder = TrialTableBuilder(_Node({}), raise_on_error=True)
+    with pytest.raises(ValueError, match="Failed to load stream Broken: stream failed to load"):
+        builder._load(_FailedStream("Broken"))
+
+
+def test_load_none_is_an_already_reported_register():
+    """``None`` (a register of a failed device) is returned without reporting again."""
+    builder = TrialTableBuilder(_Node({}), raise_on_error=True)
+    assert builder._load(None) is None
+
+
+def test_register_reads_the_register_from_a_loaded_device():
+    """A loaded device's register is picked by the given accessor."""
+    register = _Stream("frame")
+    device = _Node({"PulseSupplyPort0": register})
+    builder = TrialTableBuilder(_Node({}))
+    assert builder._register(device, lambda d: d.pulse_supply_port0) is register
+
+
+def test_register_of_a_failed_device_is_none_and_reported_once(caplog):
+    """A device that failed to load yields ``None``, with one warning per device."""
+    device = _FailedStream("HarpBehavior")
+    builder = TrialTableBuilder(_Node({}), raise_on_error=False)
+    assert builder._register(device, lambda d: d.pulse_supply_port0) is None
+    assert builder._register(device, lambda d: d.pulse_supply_port1) is None
+    warnings = [r for r in caplog.records if "Harp device failed to load" in r.getMessage()]
+    assert len(warnings) == 1
+
+
+def test_register_of_a_failed_device_raises_when_configured():
+    """Under ``raise_on_error`` a failed device raises ``ValueError``."""
+    builder = TrialTableBuilder(_Node({}), raise_on_error=True)
+    with pytest.raises(ValueError, match="HarpBehavior: Harp device failed to load"):
+        builder._register(_FailedStream("HarpBehavior"), lambda d: d.output_set)
 
 
 # --------------------------------------------------------------------------- #
@@ -1084,19 +1129,17 @@ def test_manual_go_cue_aligned_trials_empty_without_trials_or_events():
 
 def test_optional_stream_returns_none_when_absent_or_unloadable():
     """An optional stream that is missing or fails to load is ``None``, not an error."""
-    builder = TrialTableBuilder(
-        _Node({"Behavior": _Node({"Broken": _FailedStream()})}), raise_on_error=True
-    )
-    assert builder._optional_stream("Behavior", "Missing") is None
-    assert builder._optional_stream("Behavior", "Broken") is None
-    assert builder._optional_stream("Behavior", "Broken", demux_bit_masks=True) is None
+    builder = TrialTableBuilder(_Node({}), raise_on_error=True)
+    assert builder._optional_stream(None) is None
+    assert builder._optional_stream(_FailedStream()) is None
+    assert builder._optional_stream(_FailedStream(), demux_bit_masks=True) is None
 
 
 def test_optional_stream_demuxes_bit_masks_only_while_reading():
     """A bit-mask register is read demuxed, and the shared flag is restored after."""
     register = _Stream("frame")
-    builder = TrialTableBuilder(_Node({"OutputSet": register}))
-    assert builder._optional_stream("OutputSet", demux_bit_masks=True) == "frame"
+    builder = TrialTableBuilder(_Node({}))
+    assert builder._optional_stream(register, demux_bit_masks=True) == "frame"
     assert register.read_demuxed is True
     assert register.demux_bit_masks is False
 
