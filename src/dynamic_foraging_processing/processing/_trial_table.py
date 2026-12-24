@@ -25,16 +25,19 @@ from aind_behavior_dynamic_foraging.task_logic.trial_models import (
     TrialOutcome,
 )
 from aind_behavior_services.task.distributions import Distribution, DistributionFamily
-from contraqctor.contract import Dataset
 
 from dynamic_foraging_processing.processing.models import TrialConfig
+from dynamic_foraging_processing.raw_data_loader import demuxed
 from dynamic_foraging_processing.utils.rewards import get_manual_go_cue_aligned_trials
 from dynamic_foraging_processing.utils.trial_metadata import get_bias_metadata
+
+if t.TYPE_CHECKING:
+    from aind_behavior_dynamic_foraging.data_contract import DynamicForagingDataset
 
 logger = logging.getLogger(__name__)
 
 # The four manipulator axes, ordered so that index ``i`` is the axis driven
-# by ``Motor{i}`` in the ``AccumulatedSteps`` stream: ``Motor{i}`` maps to
+# by ``motor{i}`` in the ``AccumulatedSteps`` stream: ``motor{i}`` maps to
 # ``Axis(i + 1)`` (Axis.X=1, Y1=2, Y2=3, Z=4), whose names match the
 # ``lickspout_position_*`` suffixes and the ``full_step_to_mm`` attributes.
 _MANIPULATOR_AXES = ("x", "y1", "y2", "z")
@@ -48,13 +51,13 @@ class TrialTableBuilder:
     ``TrialConfig`` per trial.
     """
 
-    def __init__(self, dataset: Dataset, *, raise_on_error: bool = False):
+    def __init__(self, dataset: "DynamicForagingDataset", *, raise_on_error: bool = False):
         """Initialize the builder.
 
         Parameters
         ----------
-        dataset : Dataset
-            A dynamic foraging ``contraqctor`` ``Dataset`` (e.g.
+        dataset : DynamicForagingDataset
+            A dynamic foraging ``contraqctor`` dataset (e.g.
             ``RawDataLoader.dataset``).
         raise_on_error : bool, optional
             If ``True``, raise when a required stream fails to load. If
@@ -73,13 +76,16 @@ class TrialTableBuilder:
         failure on the node rather than raising, so success is checked via the
         contract's ``has_data`` property instead of catching exceptions from the
         load itself. Only the navigation step (a missing node) is guarded with a
-        ``try``, since ``at`` raises ``KeyError`` for an absent child.
+        ``try``, since looking up an absent child (or a child of a Harp device
+        that failed to load) raises ``KeyError``. A node already loaded is not
+        read again.
 
         Parameters
         ----------
         *path : str
             Sequence of node names navigating the dataset's tree-like
-            contract, e.g. ``("Behavior", "SoftwareEvents", "TrialOutcome")``.
+            contract, e.g. ``("Behavior", "SoftwareEvents", "TrialOutcome")``
+            or ``("metadata", "rig")``.
 
         Returns
         -------
@@ -90,13 +96,23 @@ class TrialTableBuilder:
         node = self.dataset
         for name in path:
             try:
-                node = node.at(name)
+                node = node[name]
             except KeyError:
                 return self._missing_stream(path, f"node {name!r} not found")
-        node.load()
+        self._ensure_loaded(node)
         if node.has_data:
             return node.data
         return self._missing_stream(path, "stream failed to load")
+
+    @staticmethod
+    def _ensure_loaded(node: t.Any) -> None:
+        """Load ``node`` unless it already holds data, an error or an absence.
+
+        ``contraqctor``'s ``load`` always re-reads from disk, so it is only
+        called the first time a stream is used.
+        """
+        if not (node.has_data or node.has_error or node.is_absent):
+            node.load()
 
     def _missing_stream(self, path: t.Sequence[str], reason: str) -> None:
         """Warn (or raise under ``raise_on_error``) that a stream is unavailable."""
@@ -210,7 +226,7 @@ class TrialTableBuilder:
         return float(in_window[np.argmin(in_window - start)])
 
     @staticmethod
-    def _pulse_duration(pulse_register: t.Optional[pd.DataFrame], column: str) -> t.Optional[float]:
+    def _pulse_duration(pulse_register: t.Optional[pd.DataFrame]) -> t.Optional[float]:
         """Return the configured valve-open pulse width (seconds) for a supply port.
 
         The Harp ``PulseSupplyPort{0,1}`` register holds the valve-open pulse
@@ -221,35 +237,28 @@ class TrialTableBuilder:
         Parameters
         ----------
         pulse_register : pandas.DataFrame or None
-            ``HarpBehavior`` ``PulseSupplyPort{0,1}`` register data.
-        column : str
-            The register's value column, e.g. ``"PulseSupplyPort0"`` (left) or
-            ``"PulseSupplyPort1"`` (right).
+            ``HarpBehavior`` ``PulseSupplyPort{0,1}`` register data, with the
+            pulse width in its ``value`` column.
 
         Returns
         -------
         float or None
-            The pulse width in seconds, or ``None`` when the register or column
-            is absent or has no value.
+            The pulse width in seconds, or ``None`` when the register is absent
+            or has no value.
         """
-        if (
-            pulse_register is None
-            or len(pulse_register) == 0
-            or column not in pulse_register.columns
-        ):
+        if pulse_register is None or len(pulse_register) == 0:
             return None
-        values = pulse_register.sort_index()[column].dropna()
+        values = pulse_register.sort_index()["value"].dropna()
         if values.empty:
             return None
         return float(values.iloc[-1]) / 1000.0
 
     @staticmethod
     def _write_times(register: t.Optional[pd.DataFrame]) -> np.ndarray:
-        """Return sorted timestamps of ``WRITE`` messages in a Harp register."""
+        """Return sorted timestamps of ``Write`` messages in a Harp register."""
         if register is None or len(register) == 0:
             return np.empty(0)
-        if "MessageType" in register.columns:
-            register = register[register["MessageType"] == "WRITE"]
+        register = register[register["message_type"] == "Write"]
         return np.sort(register.index.to_numpy(dtype=float))
 
     @staticmethod
@@ -502,19 +511,39 @@ class TrialTableBuilder:
             return 0
         return int(trial.is_auto_reward_right is is_right)
 
-    def _optional_stream(self, *path: str) -> t.Optional[t.Any]:
+    def _optional_stream(self, *path: str, demux_bit_masks: bool = False) -> t.Optional[t.Any]:
         """Load the stream at ``path``, or ``None`` when absent.
 
         Unlike :meth:`_load` an absent stream is not an error, so sessions
         without manual water do not warn or raise.
+
+        Parameters
+        ----------
+        *path : str
+            Sequence of node names navigating the dataset's tree-like contract.
+        demux_bit_masks : bool, optional
+            Read a Harp bit-mask register with one column per flag (see
+            :func:`~dynamic_foraging_processing.raw_data_loader.demuxed`).
+
+        Returns
+        -------
+        Any or None
+            The stream's data, or ``None`` when it is absent or unloadable.
         """
         node = self.dataset
         try:
             for name in path:
-                node = node.at(name)
-            node.load()
-        except (KeyError, FileNotFoundError):
+                node = node[name]
+        except KeyError:
             return None
+        if demux_bit_masks:
+            with demuxed(node):
+                return self._loaded_data(node)
+        return self._loaded_data(node)
+
+    def _loaded_data(self, node: t.Any) -> t.Optional[t.Any]:
+        """Return ``node``'s data, loading it if needed, or ``None`` if it has none."""
+        self._ensure_loaded(node)
         return node.data if node.has_data else None
 
     def _optional_event_times(self, stream_name: str) -> np.ndarray:
@@ -524,12 +553,15 @@ class TrialTableBuilder:
 
     @staticmethod
     def _valve_open_times(output_set: t.Optional[pd.DataFrame], port_column: str) -> np.ndarray:
-        """Return one supply port's valve-opening timestamps."""
-        if output_set is None or port_column not in output_set.columns:
+        """Return one supply port's valve-opening timestamps.
+
+        ``output_set`` must carry the demuxed flag columns (``SUPPLY_PORT0``,
+        ...); a missing ``port_column`` raises ``KeyError`` rather than reading
+        as no valve openings.
+        """
+        if output_set is None:
             return np.empty(0)
-        writes = output_set
-        if "MessageType" in writes.columns:
-            writes = writes[writes["MessageType"] == "WRITE"]
+        writes = output_set[output_set["message_type"] == "Write"]
         opened = writes[writes[port_column].fillna(False).astype(bool)]
         return opened.index.to_numpy(dtype=float)
 
@@ -549,14 +581,14 @@ class TrialTableBuilder:
             return set(), set()
         return (
             get_manual_go_cue_aligned_trials(
-                self._valve_open_times(output_set, "SupplyPort0"),
+                self._valve_open_times(output_set, "SUPPLY_PORT0"),
                 outcomes,
                 go_cue_times,
                 self._optional_event_times("LeftManualAutoReward"),
                 is_right=False,
             ),
             get_manual_go_cue_aligned_trials(
-                self._valve_open_times(output_set, "SupplyPort1"),
+                self._valve_open_times(output_set, "SUPPLY_PORT1"),
                 outcomes,
                 go_cue_times,
                 self._optional_event_times("RightManualAutoReward"),
@@ -807,8 +839,8 @@ class TrialTableBuilder:
         Parameters
         ----------
         rig : AindDynamicForagingRig
-            The ``InputSchemas.Rig`` stream data. The rig is a required input
-            schema, so ``build`` guarantees it is present before this is called.
+            The session's rig (``metadata/rig``). The rig is required, so
+            ``build`` guarantees it is present before this is called.
 
         Returns
         -------
@@ -847,7 +879,7 @@ class TrialTableBuilder:
         """Return a time-indexed frame of absolute lickspout position (mm).
 
         Built from the ``HarpManipulator`` ``AccumulatedSteps`` stream: each
-        ``EVENT`` row's per-motor microstep count is converted to millimetres via
+        ``Event`` row's per-motor microstep count is converted to millimetres via
         the rig calibration. ``AccumulatedSteps`` is absolute (zero-referenced at
         the homing position), so the count maps directly to position with no
         offset. The values are left in that frame — the same one as the
@@ -858,10 +890,10 @@ class TrialTableBuilder:
         Parameters
         ----------
         accumulated_steps : pandas.DataFrame
-            The ``AccumulatedSteps`` stream data (``Motor0``..``Motor3`` columns).
+            The ``AccumulatedSteps`` stream data (``motor0``..``motor3`` columns).
             Required; guaranteed present by ``build``.
         rig : AindDynamicForagingRig
-            The ``InputSchemas.Rig`` stream data (required; guaranteed present by
+            The session's rig (``metadata/rig``; required, guaranteed present by
             ``build``).
 
         Returns
@@ -873,21 +905,19 @@ class TrialTableBuilder:
         Raises
         ------
         ValueError
-            If the stream has no ``EVENT`` rows, is missing a motor column, or the
+            If the stream has no ``Event`` rows, is missing a motor column, or the
             rig calibration is missing an axis.
         """
         mm_per_step = self._manipulator_mm_per_step(rig)
-        events = accumulated_steps
-        if "MessageType" in events.columns:
-            events = events[events["MessageType"] == "EVENT"]
+        events = accumulated_steps[accumulated_steps["message_type"] == "Event"]
         if len(events) == 0:
             raise ValueError(
-                "AccumulatedSteps stream has no EVENT rows; cannot derive lickspout position."
+                "AccumulatedSteps stream has no Event rows; cannot derive lickspout position."
             )
         events = events.sort_index()
         columns: t.Dict[str, np.ndarray] = {}
         for index, axis in enumerate(_MANIPULATOR_AXES):
-            motor = f"Motor{index}"
+            motor = f"motor{index}"
             if motor not in events.columns:
                 raise ValueError(
                     f"AccumulatedSteps stream is missing column {motor}; "
@@ -1153,10 +1183,12 @@ class TrialTableBuilder:
         pulse_supply_right = self._load("Behavior", "HarpBehavior", "PulseSupplyPort1")
         go_cue = self._load("Behavior", "HarpSoundCard", "PlaySoundOrFrequency")
         # Optional: only needed to attribute manual go-cue-aligned water.
-        output_set = self._optional_stream("Behavior", "HarpBehavior", "OutputSet")
+        output_set = self._optional_stream(
+            "Behavior", "HarpBehavior", "OutputSet", demux_bit_masks=True
+        )
         accumulated_steps = self._load("Behavior", "HarpManipulator", "AccumulatedSteps")
-        rig = self._load("Behavior", "InputSchemas", "Rig")
-        task_logic = self._load("Behavior", "InputSchemas", "TaskLogic")
+        rig = self._load("metadata", "rig")
+        task_logic = self._load("metadata", "task")
 
         # Per-trial streams: one payload/timestamp per trial, aligned by index.
         outcome_payloads = self._event_payloads(outcomes)
@@ -1196,8 +1228,8 @@ class TrialTableBuilder:
         # Hardware streams. The valve open duration is the configured supply-port
         # pulse width (constant per session); the go cue is a per-trial event each
         # trial picks within its window.
-        left_valve_open_time = self._pulse_duration(pulse_supply_left, "PulseSupplyPort0")
-        right_valve_open_time = self._pulse_duration(pulse_supply_right, "PulseSupplyPort1")
+        left_valve_open_time = self._pulse_duration(pulse_supply_left)
+        right_valve_open_time = self._pulse_duration(pulse_supply_right)
         go_cue_times = self._write_times(go_cue)
 
         if n_trials:
