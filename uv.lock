@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -38,8 +38,8 @@ wheels = [
 
 [[package]]
 name = "aind-behavior-dynamic-foraging"
-version = "0.0.3"
-source = { git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?rev=b90e613125ca93751f28818c5fdc75a43b74924a#b90e613125ca93751f28818c5fdc75a43b74924a" }
+version = "0.4.4"
+source = { git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?subdirectory=src%2Fpackages%2Faind_behavior_dynamic_foraging&rev=304fe91bb23a1f9dc91ad2a0b99b21493c05716d#304fe91bb23a1f9dc91ad2a0b99b21493c05716d" }
 dependencies = [
     { name = "aind-behavior-services" },
     { name = "contraqctor" },
@@ -47,25 +47,20 @@ dependencies = [
     { name = "scikit-learn" },
 ]
 
-[package.optional-dependencies]
-data = [
-    { name = "contraqctor" },
-]
-
 [[package]]
 name = "aind-behavior-services"
-version = "0.13.8"
+version = "0.13.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aind-behavior-curriculum" },
     { name = "gitpython" },
-    { name = "harp-python" },
+    { name = "numpy" },
     { name = "pydantic" },
     { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9c/88/b343182793b3063665cbf277174a724442a386f1376776f005bff8c8273b/aind_behavior_services-0.13.8.tar.gz", hash = "sha256:2408fc34d5fa48437ff7073cc0d9699004ef95ef4d66b6be16b68487838ecbe1", size = 29873, upload-time = "2026-07-28T00:51:58.471Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2b/80/89aee15d031c9efaebab63160d6eab20aaf42fbe99eeb05276c4e8256977/aind_behavior_services-0.13.9.tar.gz", hash = "sha256:510da87b25de80449234db1d4bd2bf397e721d1ad4c9072882789fd64b58e490", size = 30097, upload-time = "2026-10-09T17:42:22.309Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/08/1c0828788aa29f8acca3a9a2ea30ed7faa5611685739549a1c2637b1232a/aind_behavior_services-0.13.8-py3-none-any.whl", hash = "sha256:acb349c63eebb7d7bb832c81d823a5eaed6e549b316a4872ad7badef96a5bdcb", size = 39881, upload-time = "2026-07-28T00:51:57.292Z" },
+    { url = "https://files.pythonhosted.org/packages/58/52/ee14809af59accbc9ab0084067d3b220c2fdbc10b1e36c274309275437ec/aind_behavior_services-0.13.9-py3-none-any.whl", hash = "sha256:dc0776b13338f5688147721faa983aef3f08694def8cc3592f28954b818316d5", size = 39764, upload-time = "2026-10-09T17:42:21.134Z" },
 ]
 
 [[package]]
@@ -376,7 +371,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -685,15 +680,16 @@ wheels = [
 
 [[package]]
 name = "contraqctor"
-version = "0.6.0"
+version = "0.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aind-behavior-services" },
-    { name = "harp-python" },
+    { name = "harp-data" },
     { name = "jinja2" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "opencv-python" },
+    { name = "packaging" },
     { name = "pandas" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -701,10 +697,11 @@ dependencies = [
     { name = "rich" },
     { name = "scipy" },
     { name = "semver" },
+    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e5/b3/60d189079b7f2f022d3eb5fc6ee2179b8c91e28a39e0d4b0e01dcb0effb6/contraqctor-0.6.0.tar.gz", hash = "sha256:a33b3337a687f18869bcfcafd5782d78e512d32ed2b0c42fd37df221f4d642a0", size = 58108, upload-time = "2026-06-30T21:23:56.72Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/57/5ac26db14b7d5676434d57f9731584e09073f2bb5cb512cba8efa9b8dedd/contraqctor-0.7.1.tar.gz", hash = "sha256:e6949e765439e3c5e8b2850394fbeccef930586500f47f5bccd83c12b2b1b99b", size = 118158, upload-time = "2026-12-23T17:32:53.179Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e2/09/b733cd351469c8bd2fb2b5679d58132e68463f04193697986f7f731929f8/contraqctor-0.6.0-py3-none-any.whl", hash = "sha256:b62d21227487219a5745189b109002d548f3cb936df3698b278cdac4675d9cd4", size = 71990, upload-time = "2026-06-30T21:23:55.615Z" },
+    { url = "https://files.pythonhosted.org/packages/30/51/0d8bfea2c72d0f066181508e1af1488210c829138e74d538dc7a883fe8c1/contraqctor-0.7.1-py3-none-any.whl", hash = "sha256:2cf55392730f6ad82d0adae29348132839898d38338cc14b3616169ac98d4fd0", size = 137981, upload-time = "2026-12-23T17:32:52.24Z" },
 ]
 
 [[package]]
@@ -862,7 +859,7 @@ name = "dynamic-foraging-processing"
 version = "0.7.0"
 source = { editable = "." }
 dependencies = [
-    { name = "aind-behavior-dynamic-foraging", extra = ["data"] },
+    { name = "aind-behavior-dynamic-foraging" },
     { name = "ipykernel" },
 ]
 
@@ -898,7 +895,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aind-behavior-dynamic-foraging", extras = ["data"], git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?rev=b90e613125ca93751f28818c5fdc75a43b74924a" },
+    { name = "aind-behavior-dynamic-foraging", git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?subdirectory=src%2Fpackages%2Faind_behavior_dynamic_foraging&rev=304fe91bb23a1f9dc91ad2a0b99b21493c05716d" },
     { name = "aind-contraqctor-to-schema-export", marker = "extra == 'qc'", git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.1" },
     { name = "aind-data-schema", marker = "extra == 'qc'", specifier = ">=2.9.2" },
     { name = "aind-nwb-utils", marker = "extra == 'nwb'", specifier = ">=0.3.0" },
@@ -1161,16 +1158,45 @@ wheels = [
 ]
 
 [[package]]
-name = "harp-python"
-version = "0.4.1"
+name = "harp-data"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "harp-device" },
+    { name = "harp-protocol" },
+    { name = "numpy" },
     { name = "pandas" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/35/02/ed591b7f515b365d0acca9f4e37fa020db3bc8f083b8491fd1fbe5cd87f3/harp_data-0.5.0.tar.gz", hash = "sha256:b2077b1db720b6f3a6a64dab505a220dee3325043160d55048668f43cd624901", size = 13570, upload-time = "2026-08-25T23:01:40.012Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/fe/fc5ea9da435b026c89f05a7fb381a26d4049a85509e982add63256da9505/harp_data-0.5.0-py3-none-any.whl", hash = "sha256:e564c5cabd8a21cf9cb3cdcda58e0f271c25f3f7e4859e2a617a28c6f6296bac", size = 13270, upload-time = "2026-08-25T23:01:34.686Z" },
+]
+
+[[package]]
+name = "harp-device"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "harp-protocol" },
+    { name = "pydantic" },
     { name = "pydantic-yaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/78/c894fe30960d7df9737bc0e15390b45844c857192787ea3f02666161da86/harp_python-0.4.1.tar.gz", hash = "sha256:232c38c3dbcc714ff0d7bb18423f5c4a843062442f4b27f77571c7071e606eff", size = 15487, upload-time = "2025-04-02T16:20:50.768Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/18/f48f8b553b09ce119e5819b075f1bce538797e333154a20206c557484cdb/harp_device-0.5.0.tar.gz", hash = "sha256:fbeed57addb265e6e040c37b2438c1b8e6e1b2b8524f168f87f8aca98ea42aec", size = 26086, upload-time = "2026-08-25T23:01:40.886Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/58/8a5d1c27b50544957c51bf2a2d5342bedd4ce5cf891bc2e412ce43dd4640/harp_python-0.4.1-py3-none-any.whl", hash = "sha256:0a91396ec19b76a71019b7ed2d9d550aa5c22148095759f706c70b8d808f69dd", size = 12643, upload-time = "2025-04-02T16:20:48.992Z" },
+    { url = "https://files.pythonhosted.org/packages/03/cd/2303fe6cd78a23fa274f6ffc1943099f450509a89dfd88e94afcbee4db83/harp_device-0.5.0-py3-none-any.whl", hash = "sha256:acf178e38cb943a950914dc69323845c572fef32ce5cb82f6877135395a67bf1", size = 27660, upload-time = "2026-08-25T23:01:35.796Z" },
+]
+
+[[package]]
+name = "harp-protocol"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6d/7d/48e9ba2d0b8182966a1cc8bba573201ef5256c57b2a172c32e071f34a087/harp_protocol-0.5.0.tar.gz", hash = "sha256:1109c82e4766ae579cec150da125540343dac9c33e8ac171b69f22b3485b1b75", size = 29322, upload-time = "2026-08-25T23:01:41.62Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0e/30/9c92a60a89fbc0360a456201931cfa8002e15c6cbb4a6b252e478eb3f834/harp_protocol-0.5.0-py3-none-any.whl", hash = "sha256:f06d3c69e31c5a5ac5d530006ad003ebf5e552de5eed521a83fb85526d68a152", size = 31172, upload-time = "2026-08-25T23:01:36.993Z" },
 ]
 
 [[package]]
@@ -1948,7 +1974,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
