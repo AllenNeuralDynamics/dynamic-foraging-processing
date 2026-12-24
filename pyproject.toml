@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 qc = [
-    "aind-contraqctor-to-schema-export @ git+https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git@v0.1.1",
+    "aind-contraqctor-to-schema-export @ git+https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git@v0.2.0",
     "aind-data-schema>=2.9.2",
     "matplotlib",
 ]

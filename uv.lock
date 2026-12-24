@@ -65,8 +65,8 @@ wheels = [
 
 [[package]]
 name = "aind-contraqctor-to-schema-export"
-version = "0.1.1"
-source = { git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.1#2e329967e1f997cc5ac9ca489afcd996f3e49f51" }
+version = "0.2.0"
+source = { git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.2.0#1358f9a682c5ad3822690688f58bb2ce5b2f3460" }
 dependencies = [
     { name = "aind-data-schema" },
     { name = "aind-data-schema-models" },
@@ -680,7 +680,7 @@ wheels = [
 
 [[package]]
 name = "contraqctor"
-version = "0.7.1"
+version = "0.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aind-behavior-services" },
@@ -699,9 +699,9 @@ dependencies = [
     { name = "semver" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/57/5ac26db14b7d5676434d57f9731584e09073f2bb5cb512cba8efa9b8dedd/contraqctor-0.7.1.tar.gz", hash = "sha256:e6949e765439e3c5e8b2850394fbeccef930586500f47f5bccd83c12b2b1b99b", size = 118158, upload-time = "2026-12-23T17:32:53.179Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/a8/aed9e4b3478eaf0fbfd02f9b0c987b43f9cae5d17dbf9ad4ea00f249b09c/contraqctor-0.7.2.tar.gz", hash = "sha256:f377bc1570966185ecdbb99e699fa6785ddc7bf77a5cb4e5cd886fd607fbdb45", size = 118967, upload-time = "2026-12-24T10:46:05.114Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/30/51/0d8bfea2c72d0f066181508e1af1488210c829138e74d538dc7a883fe8c1/contraqctor-0.7.1-py3-none-any.whl", hash = "sha256:2cf55392730f6ad82d0adae29348132839898d38338cc14b3616169ac98d4fd0", size = 137981, upload-time = "2026-12-23T17:32:52.24Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/04/93a3b0e155357cbd220f93ccd286195c7f3f4eca2ed849a02be9cefc5aa0/contraqctor-0.7.2-py3-none-any.whl", hash = "sha256:cc69286a4de0e9f76015fce1c0da9178d25171e6118dd794af4ae9e601c146ba", size = 138759, upload-time = "2026-12-24T10:46:03.917Z" },
 ]
 
 [[package]]
@@ -896,7 +896,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aind-behavior-dynamic-foraging", git = "https://github.com/AllenNeuralDynamics/Aind.Behavior.DynamicForaging.git?subdirectory=src%2Fpackages%2Faind_behavior_dynamic_foraging&rev=304fe91bb23a1f9dc91ad2a0b99b21493c05716d" },
-    { name = "aind-contraqctor-to-schema-export", marker = "extra == 'qc'", git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.1.1" },
+    { name = "aind-contraqctor-to-schema-export", marker = "extra == 'qc'", git = "https://github.com/AllenNeuralDynamics/aind-contraqctor-to-schema-export.git?rev=v0.2.0" },
     { name = "aind-data-schema", marker = "extra == 'qc'", specifier = ">=2.9.2" },
     { name = "aind-nwb-utils", marker = "extra == 'nwb'", specifier = ">=0.3.0" },
     { name = "dynamic-foraging-processing", extras = ["qc", "nwb"], marker = "extra == 'full'" },
