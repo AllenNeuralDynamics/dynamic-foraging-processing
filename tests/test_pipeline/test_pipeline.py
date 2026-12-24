@@ -111,9 +111,8 @@ def _reference_time_pipeline(tmp_path, counter_index) -> Pipeline:
     pipeline = _make_pipeline()
     pipeline.loader.path = str(tmp_path)
     pipeline.loader.dataset = MagicMock()
-    counter = pipeline.loader.dataset.at.return_value.at.return_value.at.return_value
-    counter.load.return_value.data = pd.DataFrame(
-        {"Counter": range(len(counter_index))}, index=pd.Index(counter_index, dtype=float)
+    pipeline.loader.dataset.behavior.harp_clock_generator.counter.data = pd.DataFrame(
+        {"value": range(len(counter_index))}, index=pd.Index(counter_index, dtype=float)
     )
     return pipeline
 
@@ -124,9 +123,6 @@ def test_build_timestamps_reference_time_pairs_start_with_first_clock_tick(tmp_p
 
     reference = pipeline.build_timestamps_reference_time()
 
-    pipeline.loader.dataset.at.assert_called_once_with("Behavior")
-    pipeline.loader.dataset.at.return_value.at.assert_called_once_with("HarpClockGenerator")
-    pipeline.loader.dataset.at.return_value.at.return_value.at.assert_called_once_with("Counter")
     start = datetime.fromisoformat("2026-12-10T13:29:49.597508-08:00")
     assert reference == start - timedelta(seconds=572490.649728)
 
@@ -296,19 +292,29 @@ def test_assemble_quality_control_combines_metrics_into_single_list(monkeypatch)
 
 
 def test_trainer_state_loads_stream_or_none():
-    """The trainer state is the stream's data, or ``None`` when it failed to load."""
+    """The trainer state is the stream's data, or ``None`` when it failed to load.
+
+    The stream is only loaded the first time; a stream already holding data or an
+    error is not read again.
+    """
     pipeline = _make_pipeline()
     pipeline.loader.dataset = MagicMock()
-    node = pipeline.loader.dataset.at.return_value.at.return_value
+    stream = pipeline.loader.dataset.behavior.trainer_state
 
-    node.has_data = True
-    assert pipeline._trainer_state() is node.data
-    node.load.assert_called_once_with()
-    pipeline.loader.dataset.at.assert_called_with("Behavior")
-    pipeline.loader.dataset.at.return_value.at.assert_called_with("TrainerState")
+    stream.has_data, stream.has_error = False, False
 
-    node.has_data = False
+    def _load():
+        """Mark the stream loaded, like a successful contraqctor read."""
+        stream.has_data = True
+
+    stream.load.side_effect = _load
+    assert pipeline._trainer_state() is stream.data
+    assert pipeline._trainer_state() is stream.data
+    stream.load.assert_called_once_with()
+
+    stream.has_data, stream.has_error = False, True
     assert pipeline._trainer_state() is None
+    stream.load.assert_called_once_with()
 
 
 def test_add_acquisition_series_builds_time_series():

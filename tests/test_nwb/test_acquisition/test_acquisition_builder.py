@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
+import pytest
+from contraqctor.contract import AbsentStreamError
 from contraqctor.contract.camera import CameraData
 
 from dynamic_foraging_processing.nwb.acquisition import AcquisitionBuilder
@@ -14,45 +16,70 @@ from dynamic_foraging_processing.nwb.acquisition.models import (
 
 
 class _FakeStream:
-    """Leaf stream exposing ``load()``/``data`` like the contract."""
+    """Leaf stream exposing ``data`` and ``demux_bit_masks`` like the contract.
+
+    Records whether bit masks were demuxed when the data was read, so tests can
+    check that bit-mask registers are read with one column per flag.
+    """
 
     def __init__(self, data):
         """Store the stream's data."""
         self._data = data
-
-    def load(self):
-        """Return self (data is already in memory)."""
-        return self
+        self.demux_bit_masks = False
+        self.read_demuxed = None
 
     @property
     def data(self):
-        """Return the stored data."""
+        """Return the stored data, noting the demux setting it was read with."""
+        self.read_demuxed = self.demux_bit_masks
         return self._data
 
 
+class _AbsentStream:
+    """An optional stream the session does not have."""
+
+    @property
+    def data(self):
+        """Raise like an absent optional contraqctor stream."""
+        raise AbsentStreamError("absent")
+
+
+def _camel(name):
+    """Map a contract attribute name to its stream name (``harp_behavior`` -> ``HarpBehavior``)."""
+    return "".join(part.capitalize() for part in name.split("_"))
+
+
 class _FakeNode:
-    """Inner dataset node whose ``at`` navigates to named children."""
+    """Dataset node navigated by attribute (typed contract) or by stream name.
+
+    A missing attribute is an absent optional stream; a missing name raises
+    ``KeyError``, as in the contract.
+    """
 
     def __init__(self, children):
-        """Store the child nodes by name."""
+        """Store the child nodes by stream name."""
         self._children = children
 
-    def at(self, name):
+    def __getitem__(self, name):
         """Return the named child, raising ``KeyError`` if absent."""
         return self._children[name]
 
+    def __getattr__(self, name):
+        """Return the child for a contract attribute, or an absent stream."""
+        return self._children.get(_camel(name), _AbsentStream())
+
 
 def _make_output_set_frame() -> pd.DataFrame:
-    """Build an OutputSet-like DataFrame with WRITE and non-WRITE rows.
+    """Build a demuxed OutputSet-like DataFrame with Write and non-Write rows.
 
-    Left valve opens once (SupplyPort0 high at 0.1); the right valve opens twice
-    (SupplyPort1 high at 0.3 and 0.5).
+    Left valve opens once (SUPPLY_PORT0 high at 0.1); the right valve opens twice
+    (SUPPLY_PORT1 high at 0.3 and 0.5).
     """
     return pd.DataFrame(
         {
-            "MessageType": ["WRITE", "READ", "WRITE", "WRITE"],
-            "SupplyPort0": [1, 0, 0, 0],
-            "SupplyPort1": [0, 0, 1, 1],
+            "message_type": ["Write", "Read", "Write", "Write"],
+            "SUPPLY_PORT0": [True, False, False, False],
+            "SUPPLY_PORT1": [False, False, True, True],
         },
         index=pd.Index([0.1, 0.2, 0.3, 0.5], name="time"),
     )
@@ -89,9 +116,9 @@ def _make_trial_outcome_frame() -> pd.DataFrame:
 
 
 def _make_go_cue_frame() -> pd.DataFrame:
-    """Sound-card go cues at 0.05 and 0.3, plus a ``READ`` row that is not a go cue."""
+    """Sound-card go cues at 0.05 and 0.3, plus a ``Read`` row that is not a go cue."""
     return pd.DataFrame(
-        {"MessageType": ["WRITE", "READ", "WRITE"]},
+        {"message_type": ["Write", "Read", "Write"]},
         index=pd.Index([0.05, 0.2, 0.3], name="time"),
     )
 
@@ -113,16 +140,16 @@ def _manual_water_frame(*times: float) -> pd.DataFrame:
 
 
 def _make_digital_input_frame() -> pd.DataFrame:
-    """Build a DigitalInputState frame: left licks high at 1.0, right at 2.0/2.5.
+    """Build a demuxed DigitalInputState frame: left licks at 1.0, right at 2.0/2.5.
 
-    Includes a non-EVENT ``READ`` row at 0.5 with ``DIPort0`` latched high; it
+    Includes a non-Event ``Read`` row at 0.5 with ``DI_PORT0`` latched high; it
     reports register state rather than a lick and must be filtered out.
     """
     return pd.DataFrame(
         {
-            "MessageType": ["READ", "EVENT", "EVENT", "EVENT"],
-            "DIPort0": [True, True, False, False],
-            "DIPort1": [False, False, True, True],
+            "message_type": ["Read", "Event", "Event", "Event"],
+            "DI_PORT0": [True, True, False, False],
+            "DI_PORT1": [False, False, True, True],
         },
         index=pd.Index([0.5, 1.0, 2.0, 2.5], name="time"),
     )
@@ -184,13 +211,17 @@ def test_init_stores_loader():
 
 
 def test_get_valve_writes_filters_to_write_messages():
-    """Only ``MessageType == 'WRITE'`` rows are returned."""
-    builder = AcquisitionBuilder(loader=_make_loader())
+    """Only ``Write`` rows are returned, read with demuxed bit masks and restored."""
+    dataset = _make_dataset()
+    builder = AcquisitionBuilder(loader=_make_loader(dataset))
 
     result = builder.get_valve_writes()
 
-    assert list(result["MessageType"]) == ["WRITE", "WRITE", "WRITE"]
+    assert list(result["message_type"]) == ["Write", "Write", "Write"]
     assert list(result.index) == [0.1, 0.3, 0.5]
+    output_set = dataset["Behavior"]["HarpBehavior"]["OutputSet"]
+    assert output_set.read_demuxed is True
+    assert output_set.demux_bit_masks is False
 
 
 def test_get_go_cue_times_returns_sorted_write_messages():
@@ -234,26 +265,50 @@ def test_get_manual_water_times_returns_empty_when_absent():
 
 
 def test_get_lick_times_selects_di_port_by_side():
-    """Left licks come from DIPort0 and right licks from DIPort1."""
-    builder = AcquisitionBuilder(loader=_make_loader())
+    """Left licks come from DI_PORT0 and right licks from DI_PORT1, read demuxed."""
+    dataset = _make_dataset()
+    builder = AcquisitionBuilder(loader=_make_loader(dataset))
 
     np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DIPort0"), np.array([1.0])
+        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT0"), np.array([1.0])
     )
     np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DIPort1"), np.array([2.0, 2.5])
+        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT1"),
+        np.array([2.0, 2.5]),
     )
+    digital_input = dataset["Behavior"]["HarpBehavior"]["DigitalInputState"]
+    assert digital_input.read_demuxed is True
+    assert digital_input.demux_bit_masks is False
 
 
 def test_get_lick_times_ignores_non_event_rows():
-    """Only EVENT rows are licks; latched-high READ/WRITE rows are ignored."""
+    """Only Event rows are licks; latched-high Read/Write rows are ignored."""
     builder = AcquisitionBuilder(loader=_make_loader())
 
-    # DIPort0 is high in the READ row at 0.5 and the EVENT row at 1.0; only the
-    # EVENT-row timestamp is returned.
+    # DI_PORT0 is high in the Read row at 0.5 and the Event row at 1.0; only the
+    # Event-row timestamp is returned.
     np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DIPort0"), np.array([1.0])
+        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT0"), np.array([1.0])
     )
+
+
+def test_get_manual_water_times_raises_on_other_load_errors():
+    """Only an absent stream reads as empty; a stream that fails to read raises."""
+
+    class _BrokenStream:
+        """A stream whose read fails."""
+
+        @property
+        def data(self):
+            """Raise like a stream whose file could not be parsed."""
+            raise ValueError("corrupt")
+
+    dataset = _make_dataset()
+    dataset["Behavior"]["SoftwareEvents"]._children["LeftManualWater"] = _BrokenStream()
+    builder = AcquisitionBuilder(loader=_make_loader(dataset))
+
+    with pytest.raises(ValueError, match="corrupt"):
+        builder.get_manual_water_times(is_right=False)
 
 
 def test_get_lick_times_returns_empty_when_absent():
@@ -275,7 +330,7 @@ def test_get_lick_times_returns_empty_when_absent():
     )
     builder = AcquisitionBuilder(loader=_make_loader(dataset))
 
-    result = builder.get_lick_times("HarpBehavior", "DigitalInputState", "DIPort1")
+    result = builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT1")
 
     assert isinstance(result, np.ndarray)
     assert result.size == 0
@@ -315,12 +370,12 @@ def test_build_acquisition_returns_populated_list():
     assert left_lick.name == "left_lick_time"
     np.testing.assert_array_equal(left_lick.timestamps, np.array([1.0]))
     np.testing.assert_array_equal(left_lick.data, np.array([True]))
-    assert "DIPort0" in left_lick.description
+    assert "DI_PORT0" in left_lick.description
 
     assert right_lick.name == "right_lick_time"
     np.testing.assert_array_equal(right_lick.timestamps, np.array([2.0, 2.5]))
     np.testing.assert_array_equal(right_lick.data, np.array([True, True]))
-    assert "DIPort1" in right_lick.description
+    assert "DI_PORT1" in right_lick.description
 
 
 def test_build_acquisition_annotates_manual_auto_reward_separately():

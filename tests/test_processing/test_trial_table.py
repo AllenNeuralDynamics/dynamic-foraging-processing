@@ -38,49 +38,61 @@ from dynamic_foraging_processing.processing import TrialConfig, TrialTableBuilde
 # Fake dataset (tree-like contract stand-in)
 # --------------------------------------------------------------------------- #
 class _Stream:
-    """Leaf node exposing ``load().data`` like a contraqctor stream."""
+    """Leaf node loaded on demand, like a contraqctor stream.
+
+    Counts ``load()`` calls and records the ``demux_bit_masks`` setting its data
+    was read with, so tests can check a stream is read once and bit masks are
+    demuxed only where needed.
+    """
 
     def __init__(self, data):
-        """Store the stream's payload."""
+        """Store the stream's payload; it starts unloaded."""
         self._data = data
+        self.has_data = False
+        self.has_error = False
+        self.is_absent = False
+        self.demux_bit_masks = False
+        self.read_demuxed = None
+        self.loads = 0
 
     def load(self):
-        """Return self, mirroring the contraqctor stream ``load()`` call."""
+        """Mark the stream loaded, mirroring a successful contraqctor read."""
+        self.loads += 1
+        self.has_data = True
         return self
 
     @property
-    def has_data(self):
-        """Report data as available, mirroring a successfully loaded stream."""
-        return True
-
-    @property
     def data(self):
-        """Return the stored payload."""
+        """Return the stored payload, noting the demux setting it was read with."""
+        self.read_demuxed = self.demux_bit_masks
         return self._data
 
 
 class _FailedStream:
-    """Leaf node that loads but reports no data, like a stream that failed to read."""
+    """Leaf node whose load records an error, like a stream that failed to read."""
+
+    def __init__(self):
+        """Start unloaded."""
+        self.has_data = False
+        self.has_error = False
+        self.is_absent = False
+        self.demux_bit_masks = False
 
     def load(self):
-        """Return self, mirroring the contraqctor stream ``load()`` call."""
+        """Record a read error, mirroring the contraqctor stream ``load()`` call."""
+        self.has_error = True
         return self
-
-    @property
-    def has_data(self):
-        """Report no data, mirroring a stream whose read failed."""
-        return False
 
 
 class _Node:
-    """Branch node exposing ``at(name)`` navigation."""
+    """Branch node navigated by stream name, like a contraqctor collection."""
 
     def __init__(self, children):
         """Store the node's child streams/nodes by name."""
         self.children = children
 
-    def at(self, name):
-        """Return the child registered under ``name``."""
+    def __getitem__(self, name):
+        """Return the child registered under ``name``, raising ``KeyError`` if absent."""
         return self.children[name]
 
 
@@ -201,14 +213,14 @@ def _task_logic(quiescent="scalar"):
     )
 
 
-def _pulse_supply(column, value_ms):
+def _pulse_supply(value_ms):
     """Build a HarpBehavior PulseSupplyPort register frame with one config value.
 
-    The register reports its pulse width (ms) as a single ``READ`` row, mirroring
+    The register reports its pulse width (ms) as a single ``Read`` row, mirroring
     a real session where the valve open time is configured once.
     """
     return pd.DataFrame(
-        {column: [value_ms], "MessageType": ["READ"]},
+        {"message_type": ["Read"], "value": [value_ms]},
         index=pd.Index([12.0], name="Time"),
     )
 
@@ -232,13 +244,13 @@ def _rig(step_mm=0.01, resolution=MicrostepResolution.MICROSTEP8):
 
 
 def _accumulated_steps(times, motor_steps):
-    """Build an ``AccumulatedSteps`` frame (Motor0..Motor3 microstep counts).
+    """Build an ``AccumulatedSteps`` frame (motor0..motor3 microstep counts).
 
     ``motor_steps`` is a sequence of ``(m0, m1, m2, m3)`` per timestamp; all rows
-    are ``EVENT`` messages, mirroring the HarpManipulator stream.
+    are ``Event`` messages, mirroring the HarpManipulator stream.
     """
-    columns = {f"Motor{i}": [row[i] for row in motor_steps] for i in range(4)}
-    columns["MessageType"] = ["EVENT"] * len(times)
+    columns = {f"motor{i}": [row[i] for row in motor_steps] for i in range(4)}
+    columns["message_type"] = ["Event"] * len(times)
     return pd.DataFrame(columns, index=pd.Index(times, name="Time"))
 
 
@@ -286,15 +298,15 @@ def _full_dataset():
             "SoftwareEvents": software_events,
             "HarpBehavior": _Node(
                 {
-                    "PulseSupplyPort0": _Stream(_pulse_supply("PulseSupplyPort0", 20)),
-                    "PulseSupplyPort1": _Stream(_pulse_supply("PulseSupplyPort1", 30)),
+                    "PulseSupplyPort0": _Stream(_pulse_supply(20)),
+                    "PulseSupplyPort1": _Stream(_pulse_supply(30)),
                 }
             ),
             "HarpSoundCard": _Node(
                 {
                     "PlaySoundOrFrequency": _Stream(
                         pd.DataFrame(
-                            {"MessageType": ["WRITE", "WRITE"]},
+                            {"message_type": ["Write", "Write"]},
                             index=pd.Index([11.0, 21.0], name="Time"),
                         )
                     )
@@ -313,10 +325,10 @@ def _full_dataset():
                     )
                 }
             ),
-            "InputSchemas": _Node({"TaskLogic": _Stream(_task_logic()), "Rig": _Stream(_rig())}),
         }
     )
-    return _Node({"Behavior": behavior})
+    metadata = _Node({"task": _Stream(_task_logic()), "rig": _Stream(_rig())})
+    return _Node({"Behavior": behavior, "metadata": metadata})
 
 
 def _misaligned_dataset():
@@ -432,8 +444,7 @@ def test_build_full_dataset():
 def test_build_raises_when_task_logic_missing_with_trials():
     """A missing TaskLogic stream is an error when there are trials."""
     dataset = _full_dataset()
-    input_schemas = dataset.children["Behavior"].children["InputSchemas"]
-    input_schemas.children["TaskLogic"] = _FailedStream()
+    dataset.children["metadata"].children["task"] = _FailedStream()
     with pytest.raises(ValueError, match="TaskLogic stream is required"):
         TrialTableBuilder(dataset).build()
 
@@ -441,8 +452,7 @@ def test_build_raises_when_task_logic_missing_with_trials():
 def test_build_raises_when_rig_missing_with_trials():
     """A missing Rig stream is an error when there are trials (lickspout position needs it)."""
     dataset = _full_dataset()
-    input_schemas = dataset.children["Behavior"].children["InputSchemas"]
-    input_schemas.children["Rig"] = _FailedStream()
+    dataset.children["metadata"].children["rig"] = _FailedStream()
     with pytest.raises(ValueError, match="Rig stream is required"):
         TrialTableBuilder(dataset).build()
 
@@ -465,11 +475,9 @@ def test_build_empty_dataset_returns_empty_frame():
 
 def test_build_exponential_quiescent_sets_delay_beta():
     """A non-scalar quiescent distribution populates delay beta/min/max."""
-    behavior = _full_dataset().children["Behavior"]
-    behavior.children["InputSchemas"].children["TaskLogic"] = _Stream(
-        _task_logic(quiescent="exponential")
-    )
-    table = TrialTableBuilder(_Node({"Behavior": behavior})).build()
+    dataset = _full_dataset()
+    dataset.children["metadata"].children["task"] = _Stream(_task_logic(quiescent="exponential"))
+    table = TrialTableBuilder(dataset).build()
     assert table.iloc[0]["delay_beta"] == pytest.approx(1.0)
     assert table.iloc[0]["delay_min"] == 0.0
     assert table.iloc[0]["delay_max"] == 1.0
@@ -477,11 +485,9 @@ def test_build_exponential_quiescent_sets_delay_beta():
 
 def test_build_uniform_quiescent_sets_delay_bounds_from_parameters():
     """A uniform quiescent distribution reports its own bounds and no beta."""
-    behavior = _full_dataset().children["Behavior"]
-    behavior.children["InputSchemas"].children["TaskLogic"] = _Stream(
-        _task_logic(quiescent="uniform")
-    )
-    table = TrialTableBuilder(_Node({"Behavior": behavior})).build()
+    dataset = _full_dataset()
+    dataset.children["metadata"].children["task"] = _Stream(_task_logic(quiescent="uniform"))
+    table = TrialTableBuilder(dataset).build()
     first = table.iloc[0]
     # Uniform has no scale parameter, so beta stays null.
     assert pd.isna(first["delay_beta"])
@@ -756,6 +762,15 @@ def test_load_missing_stream_raises_when_configured():
         builder._load("Behavior", "Missing")
 
 
+def test_load_reads_a_stream_only_once():
+    """A stream already holding data is not loaded (re-read from disk) again."""
+    stream = _Stream("payload")
+    builder = TrialTableBuilder(_Node({"Leaf": stream}))
+    assert builder._load("Leaf") == "payload"
+    assert builder._load("Leaf") == "payload"
+    assert stream.loads == 1
+
+
 def test_load_stream_failed_to_load_returns_none():
     """A stream that loads without data returns ``None`` when not raising."""
     builder = TrialTableBuilder(_Node({"Broken": _FailedStream()}), raise_on_error=False)
@@ -786,35 +801,43 @@ def test_closest_time_in_window_none_when_empty_or_outside():
 
 def test_pulse_duration_converts_ms_to_seconds():
     """The pulse-width register value (ms) is returned in seconds."""
-    df = pd.DataFrame(
-        {"PulseSupplyPort0": [20], "MessageType": ["READ"]},
-        index=pd.Index([12.0], name="Time"),
-    )
-    assert TrialTableBuilder._pulse_duration(df, "PulseSupplyPort0") == 0.02
+    assert TrialTableBuilder._pulse_duration(_pulse_supply(20)) == 0.02
 
 
 def test_pulse_duration_uses_most_recent_value():
     """When the pulse width is reconfigured, the latest value wins."""
     df = pd.DataFrame(
-        {"PulseSupplyPort0": [20, 50], "MessageType": ["READ", "WRITE"]},
+        {"message_type": ["Read", "Write"], "value": [20, 50]},
         index=pd.Index([12.0, 30.0], name="Time"),
     )
-    assert TrialTableBuilder._pulse_duration(df, "PulseSupplyPort0") == 0.05
+    assert TrialTableBuilder._pulse_duration(df) == 0.05
 
 
 def test_pulse_duration_missing_or_empty_returns_none():
-    """An absent register/column or an all-null value column yields ``None``."""
-    assert TrialTableBuilder._pulse_duration(None, "PulseSupplyPort0") is None
-    no_col = pd.DataFrame({"MessageType": ["READ"]}, index=[1.0])
-    assert TrialTableBuilder._pulse_duration(no_col, "PulseSupplyPort0") is None
-    all_null = pd.DataFrame({"PulseSupplyPort0": [np.nan], "MessageType": ["READ"]}, index=[1.0])
-    assert TrialTableBuilder._pulse_duration(all_null, "PulseSupplyPort0") is None
+    """An absent or empty register, or an all-null value column, yields ``None``."""
+    assert TrialTableBuilder._pulse_duration(None) is None
+    assert TrialTableBuilder._pulse_duration(_pulse_supply(20).iloc[0:0]) is None
+    all_null = pd.DataFrame({"message_type": ["Read"], "value": [np.nan]}, index=[1.0])
+    assert TrialTableBuilder._pulse_duration(all_null) is None
 
 
-def test_write_times_without_message_type_uses_all_rows():
-    """A register without a ``MessageType`` column returns every timestamp."""
-    df = pd.DataFrame({"value": [1, 2]}, index=[3.0, 1.0])
+def test_pulse_duration_without_value_column_raises():
+    """A register without a ``value`` column fails loudly rather than reading as unset."""
+    with pytest.raises(KeyError):
+        TrialTableBuilder._pulse_duration(pd.DataFrame({"message_type": ["Read"]}, index=[1.0]))
+
+
+def test_write_times_keeps_only_write_messages_sorted():
+    """Only ``Write`` messages count, returned in time order."""
+    df = pd.DataFrame({"message_type": ["Write", "Read", "Write"]}, index=[3.0, 2.0, 1.0])
     np.testing.assert_array_equal(TrialTableBuilder._write_times(df), np.array([1.0, 3.0]))
+    assert TrialTableBuilder._write_times(None).size == 0
+
+
+def test_write_times_without_message_type_raises():
+    """A register without a ``message_type`` column fails loudly."""
+    with pytest.raises(KeyError):
+        TrialTableBuilder._write_times(pd.DataFrame({"value": [1]}, index=[1.0]))
 
 
 def test_animal_response_encoding():
@@ -990,24 +1013,26 @@ def test_anti_bias_water_excludes_manual_go_cue_aligned_water():
 
 
 def test_valve_open_times_reads_write_messages_for_one_port():
-    """Only ``WRITE`` messages with the port's bit set are valve openings."""
+    """Only ``Write`` messages with the port's flag set are valve openings."""
     output_set = pd.DataFrame(
         {
-            "MessageType": ["WRITE", "READ", "WRITE", "WRITE"],
-            "SupplyPort0": [True, True, False, None],
-            "SupplyPort1": [False, False, True, True],
+            "message_type": ["Write", "Read", "Write", "Write"],
+            "SUPPLY_PORT0": [True, True, False, None],
+            "SUPPLY_PORT1": [False, False, True, True],
         },
         index=pd.Index([1.0, 2.0, 3.0, 4.0], name="timestamp"),
     )
     np.testing.assert_array_equal(
-        TrialTableBuilder._valve_open_times(output_set, "SupplyPort0"), np.array([1.0])
+        TrialTableBuilder._valve_open_times(output_set, "SUPPLY_PORT0"), np.array([1.0])
     )
     np.testing.assert_array_equal(
-        TrialTableBuilder._valve_open_times(output_set, "SupplyPort1"), np.array([3.0, 4.0])
+        TrialTableBuilder._valve_open_times(output_set, "SUPPLY_PORT1"), np.array([3.0, 4.0])
     )
-    # Absent stream or absent column yields no openings.
-    assert TrialTableBuilder._valve_open_times(None, "SupplyPort0").size == 0
-    assert TrialTableBuilder._valve_open_times(output_set, "SupplyPort9").size == 0
+    # An absent stream yields no openings; a missing flag column (e.g. a register
+    # read without demuxed bit masks) fails loudly.
+    assert TrialTableBuilder._valve_open_times(None, "SUPPLY_PORT0").size == 0
+    with pytest.raises(KeyError):
+        TrialTableBuilder._valve_open_times(output_set, "SUPPLY_PORT9")
 
 
 def test_manual_go_cue_aligned_trials_resolves_events_to_their_delivery_trial():
@@ -1023,7 +1048,7 @@ def test_manual_go_cue_aligned_trials_resolves_events_to_their_delivery_trial():
     outcomes = _events([10.0, 20.0, 30.0], [no_water, no_water, free_right])
     go_cue_times = np.array([2.0, 12.0, 20.5])
     output_set = pd.DataFrame(
-        {"MessageType": ["WRITE"], "SupplyPort1": [True]},
+        {"message_type": ["Write"], "SUPPLY_PORT0": [False], "SUPPLY_PORT1": [True]},
         index=pd.Index([20.5], name="timestamp"),
     )
     builder = TrialTableBuilder(
@@ -1064,6 +1089,16 @@ def test_optional_stream_returns_none_when_absent_or_unloadable():
     )
     assert builder._optional_stream("Behavior", "Missing") is None
     assert builder._optional_stream("Behavior", "Broken") is None
+    assert builder._optional_stream("Behavior", "Broken", demux_bit_masks=True) is None
+
+
+def test_optional_stream_demuxes_bit_masks_only_while_reading():
+    """A bit-mask register is read demuxed, and the shared flag is restored after."""
+    register = _Stream("frame")
+    builder = TrialTableBuilder(_Node({"OutputSet": register}))
+    assert builder._optional_stream("OutputSet", demux_bit_masks=True) == "frame"
+    assert register.read_demuxed is True
+    assert register.demux_bit_masks is False
 
 
 def test_auto_water_excludes_free_water_with_no_mechanism_flag():
@@ -1301,7 +1336,7 @@ def test_manipulator_mm_per_step_missing_axis_raises():
 
 
 def test_manipulator_positions_converts_steps_to_absolute_mm():
-    """EVENT rows convert to absolute mm, not re-referenced to the session start."""
+    """Event rows convert to absolute mm, not re-referenced to the session start."""
     builder = TrialTableBuilder(_Node({}))
     steps = _accumulated_steps([8.0, 15.0], [(8000, 1600, 2400, 4000), (12000, 1600, 2400, 4000)])
     positions = builder._manipulator_positions(steps, _rig())
@@ -1313,28 +1348,28 @@ def test_manipulator_positions_converts_steps_to_absolute_mm():
 
 
 def test_manipulator_positions_filters_non_event_rows():
-    """Only ``EVENT`` rows contribute to the position frame."""
+    """Only ``Event`` rows contribute to the position frame."""
     builder = TrialTableBuilder(_Node({}))
     steps = _accumulated_steps([8.0, 15.0], [(8000, 1600, 2400, 4000), (12000, 1600, 2400, 4000)])
-    steps.loc[15.0, "MessageType"] = "WRITE"
+    steps.loc[15.0, "message_type"] = "Read"
     positions = builder._manipulator_positions(steps, _rig())
     assert list(positions.index) == [8.0]
 
 
 def test_manipulator_positions_all_non_event_raises():
-    """A stream with no ``EVENT`` rows raises ``ValueError``."""
+    """A stream with no ``Event`` rows raises ``ValueError``."""
     builder = TrialTableBuilder(_Node({}))
     steps = _accumulated_steps([8.0], [(8000, 1600, 2400, 4000)])
-    steps["MessageType"] = "WRITE"
-    with pytest.raises(ValueError, match="no EVENT rows"):
+    steps["message_type"] = "Read"
+    with pytest.raises(ValueError, match="no Event rows"):
         builder._manipulator_positions(steps, _rig())
 
 
 def test_manipulator_positions_missing_motor_column_raises():
-    """A stream missing a Motor column raises ``ValueError``."""
+    """A stream missing a motor column raises ``ValueError``."""
     builder = TrialTableBuilder(_Node({}))
-    steps = _accumulated_steps([8.0], [(8000, 1600, 2400, 4000)]).drop(columns=["Motor3"])
-    with pytest.raises(ValueError, match="missing column Motor3"):
+    steps = _accumulated_steps([8.0], [(8000, 1600, 2400, 4000)]).drop(columns=["motor3"])
+    with pytest.raises(ValueError, match="missing column motor3"):
         builder._manipulator_positions(steps, _rig())
 
 
