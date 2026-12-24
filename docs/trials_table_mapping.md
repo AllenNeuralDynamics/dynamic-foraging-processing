@@ -19,10 +19,10 @@ The NWB `acquisition` container holds four behavior-related time series:
 
 | Acquisition series | Source stream | Notes |
 | --- | --- | --- |
-| `left_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DIPort0`), or `HarpLickometerLeft` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
-| `right_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DIPort1`), or `HarpLickometerRight` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
-| `left_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SupplyPort0`, `WRITE` messages) | The left valve open timestamp. |
-| `right_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SupplyPort1`, `WRITE` messages) | The right valve open timestamp. |
+| `left_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DI_PORT0`), or `HarpLickometerLeft` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
+| `right_lick_time` | `Behavior/HarpBehavior` `DigitalInputState` (`DI_PORT1`), or `HarpLickometerRight` `LickState` on rigs with a separate lickometer board | Timestamps where the port reads high (lick contact). |
+| `left_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SUPPLY_PORT0`, `Write` messages) | The left valve open timestamp. |
+| `right_reward_delivery_time` | `Behavior/HarpBehavior` `OutputSet` (`SUPPLY_PORT1`, `Write` messages) | The right valve open timestamp. |
 
 Earlier mapping used `Response.json` (`SoftwareEvents`) for lick times (where
 `Item1` is the time and `Item2` is `left`/`right`) and `TrialOutcome.json`
@@ -95,7 +95,7 @@ to order events, not to time neural or physiological responses.
 | Column / series | Source | Kind |
 | --- | --- | --- |
 | `left_lick_time` / `right_lick_time` | Harp lick inputs (`DigitalInputState` or `LickState`) | Hardware |
-| `left_reward_delivery_time` / `right_reward_delivery_time` | `HarpBehavior` `OutputSet` (`SupplyPort0` / `SupplyPort1`) | Hardware |
+| `left_reward_delivery_time` / `right_reward_delivery_time` | `HarpBehavior` `OutputSet` (`SUPPLY_PORT0` / `SUPPLY_PORT1`) | Hardware |
 | `goCue_start_time` | `HarpSoundCard` `PlaySoundOrFrequency` | Hardware |
 | `lickspout_position_x` / `y1` / `y2` / `z` | `HarpManipulator` `AccumulatedSteps` (a sampled position, not an event time; the sample is selected by the software trial window) | Hardware |
 | `quiescent_start_time` / `quiescent_stop_time` | `QuiescentPeriod` / `ResponsePeriod` | Software |
@@ -243,27 +243,27 @@ timestamp.
 
 | Trials column | Mapping |
 | --- | --- |
-| `left_valve_open_time` | `PulseSupplyPort0` value (ms -> s). Duration the valve is open. |
-| `right_valve_open_time` | `PulseSupplyPort1` value (ms -> s). Duration the valve is open. |
+| `left_valve_open_time` | `PulseSupplyPort0` `value` (ms -> s). Duration the valve is open. |
+| `right_valve_open_time` | `PulseSupplyPort1` `value` (ms -> s). Duration the valve is open. |
 
 The `PulseSupplyPort{0,1}` register holds the valve-open pulse width in
 milliseconds — a reward opens the valve for this fixed duration. It is a
 per-session configuration value, so the same duration is written to every trial
-(converted to seconds). Note: `OutputSet`'s `SupplyPort` columns are *not* the
+(converted to seconds). Note: `OutputSet`'s `SUPPLY_PORT` flags are *not* the
 reward pulse — they track a sustained left/right state sampled only every few
 seconds, far too coarse for the ~tens-of-ms valve pulse.
 
-### From `SoundCard` (`WRITE` messages)
+### From `SoundCard` (`Write` messages)
 
 | Trials column | Mapping |
 | --- | --- |
-| `goCue_start_time` | `PlaySoundOrFrequency` `WRITE` message. |
+| `goCue_start_time` | `PlaySoundOrFrequency` `Write` message. |
 
-### From `HarpManipulator` `AccumulatedSteps` (+ `InputSchemas.Rig`)
+### From `HarpManipulator` `AccumulatedSteps` (+ `metadata/rig`)
 
 | Trials column | Mapping |
 | --- | --- |
-| `lickspout_position_x` / `y1` / `y2` / `z` | Per-motor cumulative microstep count from the `AccumulatedSteps` stream, converted to millimetres via the rig manipulator calibration (`full_step_to_mm / microstep_resolution`) and left in the manipulator's absolute frame (mm, zero-referenced at the homing position — the same frame as the `InitialManipulatorPosition` / `FinalManipulatorPosition` software events and the rig's `initial_position`), so positions are comparable across sessions: a session's first trial matches its `InitialManipulatorPosition`, which carries over from the previous session's final position unless the lickspouts were repositioned in between. The manipulator is a continuously-sampled hardware value, so — like the go cue — each trial takes the sample within its `[start_time, stop_time)` window nearest the start. `Motor{i}` drives `Axis(i + 1)` (X, Y1, Y2, Z). `None` when no sample falls in the trial window. The rig and `AccumulatedSteps` streams are required inputs (`build` raises if either is missing with trials present). |
+| `lickspout_position_x` / `y1` / `y2` / `z` | Per-motor cumulative microstep count from the `AccumulatedSteps` stream, converted to millimetres via the rig manipulator calibration (`full_step_to_mm / microstep_resolution`) and left in the manipulator's absolute frame (mm, zero-referenced at the homing position — the same frame as the `InitialManipulatorPosition` / `FinalManipulatorPosition` software events and the rig's `initial_position`), so positions are comparable across sessions: a session's first trial matches its `InitialManipulatorPosition`, which carries over from the previous session's final position unless the lickspouts were repositioned in between. The manipulator is a continuously-sampled hardware value, so — like the go cue — each trial takes the sample within its `[start_time, stop_time)` window nearest the start. `motor{i}` drives `Axis(i + 1)` (X, Y1, Y2, Z). `None` when no sample falls in the trial window. The rig and `AccumulatedSteps` streams are required inputs (`build` raises if either is missing with trials present). |
 
 ### From `trainer_state.json` and `acquisition.json` (autoTrain — can be disregarded)
 
@@ -311,3 +311,4 @@ These were mapped during exploration but are no longer in scope:
 | 2026-09-30 | `lickspout_position_x` / `y1` / `y2` / `z` are now **absolute** manipulator coordinates (mm) rather than displacement relative to the session start: the first-sample re-reference is removed. `AccumulatedSteps` is already zero-referenced at the homing position, so the values match `InitialManipulatorPosition` / `FinalManipulatorPosition` and carry over between sessions (verified on subject 872547, 2026-09-21 → 09-29: each session's first trial equals its `InitialManipulatorPosition`, and its last trial equals `FinalManipulatorPosition` and, apart from one repositioning between 09-24 and 09-25, the next session's `InitialManipulatorPosition`). The QC `side_bias.png` lickspout panel still plots position relative to session start, re-referencing to each axis's first recorded value itself. |
 | 2026-10-01 | **Breaking:** `aind-behavior-dynamic-foraging` v0.0.3 made `CoupledWarmupTrialGenerator` a wrapper of `warmup_generator_spec` + `coupled_generator_spec` (the warmup switches to the coupled spec mid-session), replacing the `TrialGeneratorCompositeSpec(generators=[...])` layout. The older pin parsed it silently with library defaults, so STAGE_1_WARMUP sessions reported default `block_*` / `ITI_*` / `delay_*` / `base_reward_probability_sum` values. The task-logic columns are now per generator and assigned per trial: warmup trials (before the replayed switch) take the warmup spec's values, the rest the coupled spec's. Scalar distributions now report their value as `min` / `max` (previously null) and no beta. The `block_max` floor adjustment (one below the configured maximum) now applies to `UncoupledTrialGenerator` only; coupled and warmup generators report the configured maximum. A missing `TaskLogic` stream now raises a `ValueError` when there are trials (as `Rig` and `AccumulatedSteps` do) instead of leaving these columns null. Verified on 875711_2026-09-28_13-24-26: switch at trial index 50. |
 | 2026-12-22 | Documentation only: added a **Timing Sources** section that classifies every time column and acquisition series as a hardware time (Harp device event: licks, valve openings, go cue, manipulator) or a software time (`SoftwareEvents` stamp: the task-period start/stop columns, `delay_start_time`, the NWB trial `start_time` / `stop_time`), with guidance to align physiology to hardware times only. Corrected the acquisition table's lick source from `Behavior/Lickometer` to the Harp lick inputs actually read (`HarpBehavior` `DigitalInputState` `DIPort0` / `DIPort1` by default, or the `HarpLickometer{Left,Right}` boards). |
+| 2026-12-23 | **Breaking (inputs only, no column changes):** moved to `aind-behavior-dynamic-foraging` 0.4.4 (contraqctor 0.7, Harp reader `harp-data`). The rig and task logic now come from `metadata/rig` and `metadata/task` (were `Behavior/InputSchemas/Rig` / `TaskLogic`). Harp message types are `Write` / `Event` / `Read` in a `message_type` column (were `WRITE` / `EVENT` / `READ` in `MessageType`); a register's value is in `value` (e.g. `PulseSupplyPort0`); `AccumulatedSteps` columns are `motor0`..`motor3`. Bit-mask registers are read with one column per flag only while the processing reads them, so the flags are `SUPPLY_PORT0` / `SUPPLY_PORT1` (`OutputSet`) and `DI_PORT0` / `DI_PORT1` (`DigitalInputState`). Verified on two sessions: the trials table and all acquisition series are identical to the previous version. |
