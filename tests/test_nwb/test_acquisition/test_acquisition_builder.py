@@ -8,7 +8,12 @@ import pytest
 from contraqctor.contract import AbsentStreamError
 from contraqctor.contract.camera import CameraData
 
-from dynamic_foraging_processing.nwb.acquisition import AcquisitionBuilder
+from dynamic_foraging_processing.nwb.acquisition import (
+    DEFAULT_LEFT_LICK,
+    DEFAULT_RIGHT_LICK,
+    AcquisitionBuilder,
+    LickSource,
+)
 from dynamic_foraging_processing.nwb.acquisition.models import (
     AcquisitionSeries,
     AcquisitionTable,
@@ -53,12 +58,16 @@ class _FakeNode:
     """Dataset node navigated by attribute (typed contract) or by stream name.
 
     A missing attribute is an absent optional stream; a missing name raises
-    ``KeyError``, as in the contract.
+    ``KeyError``, as in the contract. Each child gets its stream ``name`` and
+    ``parent``, as in the contract.
     """
 
     def __init__(self, children):
-        """Store the child nodes by stream name."""
+        """Store the child nodes by stream name and attach them to this node."""
         self._children = children
+        for name, child in children.items():
+            child.name = name
+            child.parent = self
 
     def __getitem__(self, name):
         """Return the named child, raising ``KeyError`` if absent."""
@@ -269,13 +278,8 @@ def test_get_lick_times_selects_di_port_by_side():
     dataset = _make_dataset()
     builder = AcquisitionBuilder(loader=_make_loader(dataset))
 
-    np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT0"), np.array([1.0])
-    )
-    np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT1"),
-        np.array([2.0, 2.5]),
-    )
+    np.testing.assert_array_equal(builder.get_lick_times(DEFAULT_LEFT_LICK), np.array([1.0]))
+    np.testing.assert_array_equal(builder.get_lick_times(DEFAULT_RIGHT_LICK), np.array([2.0, 2.5]))
     digital_input = dataset["Behavior"]["HarpBehavior"]["DigitalInputState"]
     assert digital_input.read_demuxed is True
     assert digital_input.demux_bit_masks is False
@@ -287,9 +291,7 @@ def test_get_lick_times_ignores_non_event_rows():
 
     # DI_PORT0 is high in the Read row at 0.5 and the Event row at 1.0; only the
     # Event-row timestamp is returned.
-    np.testing.assert_array_equal(
-        builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT0"), np.array([1.0])
-    )
+    np.testing.assert_array_equal(builder.get_lick_times(DEFAULT_LEFT_LICK), np.array([1.0]))
 
 
 def test_get_manual_water_times_raises_on_other_load_errors():
@@ -311,29 +313,30 @@ def test_get_manual_water_times_raises_on_other_load_errors():
         builder.get_manual_water_times(is_right=False)
 
 
-def test_get_lick_times_returns_empty_when_absent():
-    """A missing DigitalInputState stream yields an empty array."""
+def test_get_lick_times_reads_a_custom_source():
+    """A ``LickSource`` can point at another register, e.g. a lickometer board."""
+    lick_state = _FakeStream(
+        pd.DataFrame(
+            {"message_type": ["Event", "Event"], "CHANNEL0": [True, False]},
+            index=pd.Index([4.0, 5.0], name="time"),
+        )
+    )
     dataset = _FakeNode(
-        {
-            "Behavior": _FakeNode(
-                {
-                    "HarpBehavior": _FakeNode({"OutputSet": _FakeStream(_make_output_set_frame())}),
-                    "SoftwareEvents": _FakeNode(
-                        {
-                            "TrialOutcome": _FakeStream(_make_trial_outcome_frame()),
-                            "Response": _FakeStream(_make_response_frame()),
-                        }
-                    ),
-                }
-            )
-        }
+        {"Behavior": _FakeNode({"HarpLickometerLeft": _FakeNode({"LickState": lick_state})})}
     )
     builder = AcquisitionBuilder(loader=_make_loader(dataset))
+    source = LickSource(lambda ds: ds.behavior.harp_lickometer_left.lick_state, "CHANNEL0")
 
-    result = builder.get_lick_times("HarpBehavior", "DigitalInputState", "DI_PORT1")
+    np.testing.assert_array_equal(builder.get_lick_times(source), np.array([4.0]))
 
-    assert isinstance(result, np.ndarray)
-    assert result.size == 0
+
+def test_get_lick_times_raises_when_the_lick_device_is_missing():
+    """A lick device missing from the session fails loudly instead of reading as no licks."""
+    builder = AcquisitionBuilder(loader=_make_loader(_FakeNode({"Behavior": _FakeNode({})})))
+    source = LickSource(lambda ds: ds.behavior.harp_lickometer_left.lick_state, "CHANNEL0")
+
+    with pytest.raises(AttributeError):
+        builder.get_lick_times(source)
 
 
 def test_build_acquisition_returns_populated_list():

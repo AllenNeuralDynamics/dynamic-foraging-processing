@@ -52,7 +52,11 @@ from dynamic_foraging_processing.nwb.acquisition import (
     AcquisitionSeries,
     AcquisitionTable,
 )
-from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import LickSource
+from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import (
+    DEFAULT_LEFT_LICK,
+    DEFAULT_RIGHT_LICK,
+    LickSource,
+)
 from dynamic_foraging_processing.processing import TrialConfig, TrialTableBuilder
 from dynamic_foraging_processing.qc import ProcessedQC, RawQC, build_quality_control
 from dynamic_foraging_processing.raw_data_loader import RawDataLoader
@@ -65,8 +69,6 @@ from dynamic_foraging_processing.utils.rewards import (
 from dynamic_foraging_processing.utils.timestamps import get_timestamps_reference_time
 
 #: Default lick-port sources on the standard behavior board.
-_DEFAULT_LEFT_LICK = LickSource("HarpBehavior", "DigitalInputState", "DI_PORT0")
-_DEFAULT_RIGHT_LICK = LickSource("HarpBehavior", "DigitalInputState", "DI_PORT1")
 
 #: Trials-table column NWB's required native ``start_time`` is taken from. The
 #: trials table itself no longer carries trial ``start_time`` / ``stop_time``
@@ -142,8 +144,8 @@ class Pipeline:
         self,
         loader: RawDataLoader,
         *,
-        left_lick: LickSource = _DEFAULT_LEFT_LICK,
-        right_lick: LickSource = _DEFAULT_RIGHT_LICK,
+        left_lick: LickSource = DEFAULT_LEFT_LICK,
+        right_lick: LickSource = DEFAULT_RIGHT_LICK,
         raise_on_error: bool = False,
     ):
         """Initialize the pipeline.
@@ -159,7 +161,8 @@ class Pipeline:
             Where to read each side's lick times. Defaults to the standard
             behavior board (``HarpBehavior``/``DigitalInputState`` on
             ``DI_PORT0``/``DI_PORT1``). For the lickometer board pass, e.g.,
-            ``LickSource("HarpLickometerLeft", "LickState", "CHANNEL0")``.
+            ``LickSource(lambda dataset: dataset.behavior.harp_lickometer_left.lick_state,
+            "CHANNEL0")``.
         raise_on_error : bool, optional
             If ``True``, propagate errors raised while loading streams instead
             of logging and continuing. Passed through to the trials-table

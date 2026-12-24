@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from aind_data_schema.core.processing import Processing, ProcessName
 
-from dynamic_foraging_processing.nwb.acquisition.acquisition_builder import LickSource
+from dynamic_foraging_processing.nwb.acquisition import DEFAULT_RIGHT_LICK, LickSource
 from dynamic_foraging_processing.nwb.acquisition.models import (
     AcquisitionSeries,
     AcquisitionTable,
@@ -66,13 +66,13 @@ class _FakeSeries:
 def test_init_stores_config_and_builds_helpers():
     """``__init__`` stores the loader/lick sources and constructs the builders."""
     loader = _make_loader()
-    left = LickSource("HarpLickometerLeft", "LickState", "Channel0")
+    left = LickSource(lambda dataset: dataset.behavior.harp_lickometer_left.lick_state, "CHANNEL0")
 
     pipeline = Pipeline(loader, left_lick=left, raise_on_error=True)
 
     assert pipeline.loader is loader
     assert pipeline.left_lick is left
-    assert pipeline.right_lick == _pipeline._DEFAULT_RIGHT_LICK
+    assert pipeline.right_lick is DEFAULT_RIGHT_LICK
     assert pipeline.raise_on_error is True
     assert pipeline._acquisition_builder.loader is loader
     assert pipeline._trial_table_builder.dataset is loader.dataset
