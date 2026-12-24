@@ -33,7 +33,6 @@ from dynamic_foraging_processing.qc.processed import (
 from dynamic_foraging_processing.qc.raw import (
     RawQC,
     contract_qc_metrics,
-    results_to_metrics,
 )
 
 __all__ = [
@@ -50,7 +49,6 @@ __all__ = [
     "lick_interval_results",
     "plot_lick_intervals",
     "plot_side_bias",
-    "results_to_metrics",
     "side_bias_result",
     "to_builtin",
     "to_metrics",
